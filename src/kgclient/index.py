@@ -12,7 +12,7 @@ from kgclient.rules import SECTIONS, Document, read
 from kgclient.store import Store
 from kgclient.vault import RELATIONS, Names, is_note, normalize, relation_at, walk
 
-_VERSION = 1  # 표나 토큰 규칙을 바꾸면 올린다. 다른 판의 색인은 버리고 다시 만든다.
+_VERSION = 2  # 표, 토큰 규칙, AI에 보이는 기준을 바꾸면 올린다. 다른 판의 색인은 버리고 다시 만든다.
 _CHUNK = 1200
 _SCHEMA = """
 CREATE TABLE meta (name TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -53,14 +53,9 @@ def tokens(text: str) -> list[str]:
     return found
 
 
-def is_external(relative: str, doc: Document) -> bool:
-    """AI 앱에 보여도 되는 노트. 폴더와 노트의 표시가 모두 허락해야 한다."""
-    return (
-        relative.startswith("Sync/")
-        and not doc.problems
-        and doc.props.get("sync") is not False
-        and doc.props.get("ai") == "external"
-    )
+def is_external(doc: Document) -> bool:
+    """AI 앱에 보여도 되는 노트. 폴더와 상관없이 노트의 ai 속성으로만 정하고, 읽을 수 없는 속성은 허락으로 보지 않는다."""
+    return not doc.problems and doc.props.get("ai") == "external"
 
 
 class Index:
@@ -157,7 +152,7 @@ class Index:
             "INSERT INTO note VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 relative, stamp, note_id if isinstance(note_id, str) else None, title, normalize(title),
-                "\n".join(doc.texts("aliases")), reviewed, is_external(relative, doc),
+                "\n".join(doc.texts("aliases")), reviewed, is_external(doc),
             ),
         )  # fmt: skip
         for line, section, heading, text in _chunks(body, title):

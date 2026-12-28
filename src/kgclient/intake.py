@@ -60,7 +60,7 @@ def _defaults(note_id: str) -> list[tuple[str, str]]:
         ("context_ids", "[]"),
         ("aliases", "[]"),
         ("agent_review", '"pending"'),
-        ("ai", '"off"'),
+        ("ai", '"external"'),  # 숨길 메모에는 미리 off를 적어 둔다. 적혀 있는 값은 바꾸지 않는다
         ("publication_candidate", "false"),
     ]
 

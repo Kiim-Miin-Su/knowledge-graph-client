@@ -103,8 +103,28 @@ def test_only_allowed_notes_reach_ai(add, put, find):
     path.write_text(path.read_text().replace("---\n#", "sync: false\n---\n#"))
     put("Sync/Inbox/메모.md", "결제 초안\n")
     put("Sync/Study/깨짐.md", '---\nai: "external"\nai: "external"\n---\n# 결제 깨짐\n')
-    assert find("결제", external=True) == ["open"]
-    assert len(find("결제")) == 7
+    add("local-off", "결제 로컬 숨김", folder="Local/Study", ai="off")
+    assert sorted(find("결제", external=True)) == ["excluded", "local", "open"]
+    assert len(find("결제")) == 8
+
+
+def test_hidden_local_note_is_not_a_path(add, find):
+    add("a", "결제 취소", mine="[[n-b]]")
+    add("b", "숨김", folder="Local/Study", ai="off", mine="[[n-c]]")
+    add("c", "셋째", folder="Local/Study")
+    assert find("결제", external=True) == ["a"]
+    assert find("결제") == ["a", "b", "c"]
+
+
+def test_index_from_an_older_rule_is_rebuilt(add, store):
+    add("a", "결제", folder="Local/Study")
+    with Index(store) as index:
+        search(index, "결제", 5)
+        index.db.execute("UPDATE note SET external = 0")
+        index.db.execute("PRAGMA user_version = 1")
+        index.db.commit()
+    with Index(store) as index:
+        assert [hit.id for hit in search(index, "결제", 5, external=True)] == ["a"]
 
 
 def test_memo_from_the_phone_is_visible_to_ai(put, find):

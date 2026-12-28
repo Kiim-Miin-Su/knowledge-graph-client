@@ -180,7 +180,7 @@ def find(store: Store, query: str, limit: int, ai: bool, exact: bool) -> int:
             print(f"   {passage.section + ': ' if passage.section else ''}{text}")
         print(f"   {hit.path}{f':{hit.passages[0].line}' if hit.passages else ''}")
     if not hits:
-        print("찾은 노트가 없습니다" + (". AI 앱에는 Sync 폴더에서 ai가 external인 노트만 보입니다" if ai else ""))
+        print("찾은 노트가 없습니다" + (". AI 앱에는 ai가 external인 노트만 보입니다" if ai else ""))
     return 0
 
 

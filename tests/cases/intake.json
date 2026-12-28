@@ -5,12 +5,12 @@
     {
       "name": "한 줄 질문",
       "input": "READY 상태의 결제를 취소할 수 있나?\n",
-      "expected": "---\nschema_version: 1\nid: \"11111111-2222-4333-8444-555555555555\"\ntype: record\nkind: capture\ndomains: []\ncontext_ids: []\naliases: []\nagent_review: \"pending\"\nai: \"off\"\npublication_candidate: false\n---\n# READY 상태의 결제를 취소할 수 있나?\n\n## 원문\n\nREADY 상태의 결제를 취소할 수 있나?\n\n## 내 기록\n\n## 참조\n\n## AI 제안\n"
+      "expected": "---\nschema_version: 1\nid: \"11111111-2222-4333-8444-555555555555\"\ntype: record\nkind: capture\ndomains: []\ncontext_ids: []\naliases: []\nagent_review: \"pending\"\nai: \"external\"\npublication_candidate: false\n---\n# READY 상태의 결제를 취소할 수 있나?\n\n## 원문\n\nREADY 상태의 결제를 취소할 수 있나?\n\n## 내 기록\n\n## 참조\n\n## AI 제안\n"
     },
     {
       "name": "제목과 코드가 있는 메모는 제목만 두 단계 내린다",
       "input": "# 재고 복원\n\n순서를 거꾸로 되돌린다.\n\n## 예시\n\n```bash\n# 주석은 제목이 아니다\nmake test\n```\n",
-      "expected": "---\nschema_version: 1\nid: \"11111111-2222-4333-8444-555555555555\"\ntype: record\nkind: capture\ndomains: []\ncontext_ids: []\naliases: []\nagent_review: \"pending\"\nai: \"off\"\npublication_candidate: false\n---\n# 재고 복원\n\n## 원문\n\n### 재고 복원\n\n순서를 거꾸로 되돌린다.\n\n#### 예시\n\n```bash\n# 주석은 제목이 아니다\nmake test\n```\n\n## 내 기록\n\n## 참조\n\n## AI 제안\n"
+      "expected": "---\nschema_version: 1\nid: \"11111111-2222-4333-8444-555555555555\"\ntype: record\nkind: capture\ndomains: []\ncontext_ids: []\naliases: []\nagent_review: \"pending\"\nai: \"external\"\npublication_candidate: false\n---\n# 재고 복원\n\n## 원문\n\n### 재고 복원\n\n순서를 거꾸로 되돌린다.\n\n#### 예시\n\n```bash\n# 주석은 제목이 아니다\nmake test\n```\n\n## 내 기록\n\n## 참조\n\n## AI 제안\n"
     },
     {
       "name": "기존 속성과 주석을 그대로 두고 빠진 속성만 더한다",

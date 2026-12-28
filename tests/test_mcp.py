@@ -22,7 +22,8 @@ def notes(put):
 
     write("a", "결제 취소")
     write("hidden", "결제 비밀", ai="off")
-    write("local", "결제 로컬", folder="Local/Study")
+    write("local", "결제 로컬", ai="off", folder="Local/Study")
+    write("mine", "정산 순서", folder="Local/Study")
     return write
 
 
@@ -37,8 +38,11 @@ def call(target, *requests):
 
 def test_ai_app_can_search_and_read_allowed_notes(notes, vault, tmp_path):
     server = build(Store(tmp_path / "state", vault.resolve()))
-    tools, (found, note) = call(
-        server, ("search_local", {"query": "결제를 취소하려면"}), ("get_local_note", {"note_id": "a"})
+    tools, (found, note, mine) = call(
+        server,
+        ("search_local", {"query": "결제를 취소하려면"}),
+        ("get_local_note", {"note_id": "a"}),
+        ("get_local_note", {"note_id": "mine"}),
     )
     assert {tool.name for tool in tools} == {"search_local", "get_local_note"}
     assert all(tool.annotations.read_only_hint for tool in tools)
@@ -46,6 +50,7 @@ def test_ai_app_can_search_and_read_allowed_notes(notes, vault, tmp_path):
     assert [result["note_id"] for result in results] == ["a"]
     assert results[0]["passages"][0]["text"] == "READY에서만 된다"
     assert note.structured_content["markdown"].startswith("---\n")
+    assert mine.structured_content["path"] == "Local/Study/n-mine.md"
 
 
 def test_hidden_and_missing_notes_look_the_same(notes, vault, tmp_path):
