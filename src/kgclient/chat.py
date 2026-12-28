@@ -1,4 +1,4 @@
-"""Claude Code와 Codex의 hook이 알려 주는 질문과 마지막 답을 Vault 밖에 모으고, 관련 노트를 대화에 붙인다.
+"""Claude Code와 Codex의 hook이 알려 주는 질문과 마지막 답을 Vault 밖에 모으고, 관련 노트와 정리 안내를 대화에 붙인다.
 
 명령 실행 결과와 파일 내용은 모으지 않는다. hook이 실행되지 못해 빠진 글은 chat_files가 채운다.
 """
@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from kgclient import review
 from kgclient.index import Index
 from kgclient.search import excerpt, named_in
 from kgclient.secrets import mask
@@ -38,6 +39,7 @@ class Settings:
     ai: str = "off"
     exclude: tuple[str, ...] = ()
     related: bool = True
+    review: bool = True  # 그날 첫 대화에서 바뀐 노트를 같이 볼지 묻는다
 
     @classmethod
     def load(cls, store: Store) -> Settings:
@@ -108,7 +110,8 @@ def receive(store: Store, tool: str, event: dict) -> str | None:
     if not prompt:
         return None
     append(file, "me", prompt, folder)
-    return _related(store, file, prompt, folder) if settings.related else None
+    found = [_related(store, file, prompt, folder) if settings.related else None, review.question(store) if settings.review else None]
+    return "\n\n".join(filter(None, found)) or None
 
 
 def clean(prompt: str) -> str:

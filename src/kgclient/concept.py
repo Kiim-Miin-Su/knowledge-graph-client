@@ -83,6 +83,12 @@ class Registry:
         )
         return [evidence for (evidence,) in rows]
 
+    def memory(self, note_id: str) -> list[tuple[str, str, str]]:
+        """이 노트에 낸 제안의 (관계, 대상, 근거). 지금 노트에 없는 것은 거절한 것이다."""
+        return self._db.execute(
+            "SELECT relation, target, evidence FROM proposed WHERE vault=? AND note_id=? ORDER BY rowid", (self._vault, note_id)
+        ).fetchall()
+
     def save_proposed(self, note_id: str, relation: str, target: str, evidence: str) -> None:
         row = (self._vault, note_id, relation, target, evidence)
         self._db.execute("INSERT OR IGNORE INTO proposed VALUES (?, ?, ?, ?, ?)", row)

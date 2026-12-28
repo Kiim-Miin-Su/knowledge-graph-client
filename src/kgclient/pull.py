@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS applied (
     vault TEXT, note_id TEXT, source TEXT NOT NULL, title TEXT NOT NULL, PRIMARY KEY (vault, note_id));
 CREATE TABLE IF NOT EXISTS held (
     vault TEXT, note_id TEXT, reason TEXT NOT NULL, item TEXT NOT NULL, PRIMARY KEY (vault, note_id));
+CREATE TABLE IF NOT EXISTS seen (vault TEXT, note TEXT, fingerprint TEXT NOT NULL, PRIMARY KEY (vault, note));
+CREATE TABLE IF NOT EXISTS asked (vault TEXT PRIMARY KEY, day TEXT NOT NULL);
 """
 
 
@@ -34,7 +36,7 @@ class Outcome:
 
 
 class State:
-    """어디까지 받았고 마지막으로 어떤 원문을 넣었는지 기억한다."""
+    """어디까지 받았고 마지막으로 어떤 원문을 넣었는지, 어떤 글까지 함께 봤는지 기억한다."""
 
     def __init__(self, store: Store):
         store.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -71,6 +73,21 @@ class State:
 
     def release(self, note_id: str) -> None:
         self.db.execute("DELETE FROM held WHERE vault=? AND note_id=?", (self.vault, note_id))
+
+    def seen(self) -> dict[str, str]:
+        """노트마다 마지막으로 함께 본 글의 지문."""
+        return dict(self.db.execute("SELECT note, fingerprint FROM seen WHERE vault=?", (self.vault,)))
+
+    def save_seen(self, note: str, fingerprint: str) -> None:
+        self.db.execute("INSERT OR REPLACE INTO seen VALUES (?, ?, ?)", (self.vault, note, fingerprint))
+
+    def first_time_on(self, day: str) -> bool:
+        """그날 처음 부른 한 번만 참이다. 대화 두 개가 동시에 시작해도 한쪽만 참이다."""
+        saved = self.db.execute(
+            "INSERT INTO asked VALUES (?, ?) ON CONFLICT (vault) DO UPDATE SET day=excluded.day WHERE day <> excluded.day",
+            (self.vault, day),
+        )
+        return saved.rowcount == 1
 
 
 @contextmanager

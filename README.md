@@ -21,12 +21,13 @@ export KG_VAULT="$HOME/내-vault"       # Local 또는 Sync 폴더가 들어 있
 | `.venv/bin/kg check` | `Local/`과 `Sync/`의 노트를 검사한다. 파일을 바꾸지 않는다. `--json`은 프로그램이 읽는 형태로 보여준다. |
 | `.venv/bin/kg intake` | 수집함(`Local/Inbox/`, `Sync/Inbox/`) 메모가 어떻게 바뀔지 보여준다. 저장하지 않는다. |
 | `.venv/bin/kg intake --apply` | 원본을 백업하고 저장한다. 파일 위치와 이름은 그대로 둔다. |
-| `.venv/bin/kg restore Local/Inbox/메모.md` | 정리하기 전 내용으로 되돌린다. |
+| `.venv/bin/kg restore Local/Inbox/메모.md` | 정리하기 전 내용으로 되돌린다. 옮긴 노트는 지금 경로를 적으면 원래 폴더로 돌아간다. |
 | `.venv/bin/kg search 결제 취소` | 내 노트를 찾는다. `--exact`는 적은 그대로만, `--ai`는 AI 앱에 보이는 노트에서만 찾는다. |
 | `.venv/bin/kg concept list` | 개념의 이름, 별칭, 대분류, 상위 개념과 등록 상태를 보여준다. |
 | `.venv/bin/kg concept add Outbox --part-of MSA` | 새 개념이 규칙에 맞는지 보여준다. `--apply`를 붙이면 만들고 등록한다. |
 | `.venv/bin/kg concept register` | 직접 만들거나 고친 개념을 검사한다. `--apply`를 붙이면 등록한다. |
 | `.venv/bin/kg propose` | AI가 고른 연결을 검사해 노트에 적는다. |
+| `.venv/bin/kg review` | 지난번에 함께 본 뒤 바뀐 노트와 빠진 것을 보여준다. `--done`은 본 것으로 표시한다. 노트는 바꾸지 않는다. |
 | `.venv/bin/kg pull` | 서버가 모은 폰 메모를 `Sync/Inbox/`에 받는다. `--watch 30`을 붙이면 30초마다 되풀이한다. |
 | `.venv/bin/kg chat status` | AI 대화 중 정리를 기다리는 것과 정리한 결과를 보여준다. |
 | `.venv/bin/kg held` | 자동으로 반영하지 않은 변경과 이유를 보여준다. `--take ID`는 받은 원문을 쓰고 `--drop ID`는 버린다. |
@@ -87,11 +88,47 @@ Python 3.11 이상에서 `.venv/bin/pip install -e '.[mcp]'`로 추가 설치한
 }
 ```
 
-**AI 앱이 찾은 노트의 내용은 그 앱의 회사로 전송된다.** 그래서 속성이 `ai: "external"`인 노트만 보인다. `Local/`과 `Sync/` 중 어디에 있는지나 `sync` 값은 보지 않는다. `ai`가 `off`나 `local`인 노트와 형식을 읽을 수 없는 노트는 보이지 않고 연결을 따라갈 때도 지나지 않는다. 폰에서 새로 받는 메모는 `external`로 만들어지며, 숨기려면 `off`로 바꾼다. AI 앱은 노트를 읽기만 한다. 아래의 `--propose`를 켰을 때만 연결을 적을 수 있다.
+**AI 앱이 찾은 노트의 내용은 그 앱의 회사로 전송된다.** 그래서 속성이 `ai: "external"`인 노트만 보인다. `Local/`과 `Sync/` 중 어디에 있는지나 `sync` 값은 보지 않는다. `ai`가 `off`나 `local`인 노트와 형식을 읽을 수 없는 노트는 보이지 않고 연결을 따라갈 때도 지나지 않는다. 폰에서 새로 받는 메모는 `external`로 만들어지며, 숨기려면 `off`로 바꾼다. AI 앱이 노트를 바꾸는 길은 아래 두 가지뿐이다.
+
+### 바뀐 노트를 AI와 같이 보기
+
+AI 앱에서 "노트 같이 보자"라고 하면, 지난번에 함께 본 뒤 바뀐 노트를 다섯 개씩 읽고 분류, 연결, 위치를 번호로 추천한다. 고른 번호만 노트에 반영한다. 대화 기록 hook을 등록했으면 그날 첫 대화에서 AI가 답을 마친 뒤 한 번 묻는다.
+
+| 빠진 것 | 고르면 바뀌는 곳 |
+|---|---|
+| 양식 | 메모에 노트 양식을 입힌다 |
+| 대분류가 비었거나 목록에 없음 | 속성 `domains` |
+| 종류가 `capture` | 속성 `kind` |
+| 상위 개념, 이어 둘 노트 | `참조`에 관계 한 줄 |
+| `참조`의 끊긴 링크 | 그 링크. 본문의 링크는 위치만 알린다 |
+| 등록하지 않은 개념 노트 | 개념 등록 |
+| 수집함에 있음 | 같은 `Local/`이나 `Sync/` 안의 `Study`, `Questions`, `Troubleshooting`, `References`, `Decisions`, `Experiments`, `Concepts`, `Projects` |
+
+- 바뀌었는지는 제목, `원문`, `내 기록`의 글로만 판단한다. 마지막으로 저장하고 10분이 지난 노트만 본다. 처음에는 모든 노트가 바뀐 것으로 나온다. 볼 필요가 없으면 `kg review --done`으로 넘긴다.
+- `원문`과 `내 기록`은 바꾸지 않는다. AI가 읽은 뒤 노트가 바뀌었으면 반영하지 않는다.
+- 거절한 분류와 종류는 같은 노트에, 거절한 연결은 같은 근거로 다시 추천하지 않는다. `kg restore`로 되돌린 추천도 거절한 것으로 본다. 양식이 없는 메모의 거절은 기억하지 않는다.
+- 옮기면 링크가 끊기는 노트와 같은 이름의 파일이 있는 노트는 옮기지 않는다. `Local/`과 `Sync/` 사이로도 옮기지 않는다.
+- AI에 숨긴 노트는 수만 전달한다. 제목은 터미널에서 `kg review`를 직접 실행하면 보인다.
+- 이 기능에서 노트를 바꾸는 도구는 `apply_review` 하나이고, 앱이 실행하기 전에 묻는다.
+
+Claude Code는 도구에 적힌 표시(`anthropic/requiresUserInteraction`)를 보고 자동 승인 중에도 부를 때마다 묻는다. `~/.claude/settings.json`에 아래처럼 적어 두면 이 표시를 읽지 못하는 버전에서도 묻는다.
+
+```json
+{"permissions": {"ask": ["mcp__knowledge-graph__apply_review"]}}
+```
+
+Codex는 `~/.codex/config.toml`에 적어야 묻는다. `approvals_reviewer`는 맨 위에 적는다. 이 값이 `"auto_review"`이면 사람 대신 AI가 승인해 묻지 않고 반영할 수 있고, 데스크톱 앱은 그것이 기본값이다. Codex의 다른 승인에도 함께 적용된다.
+
+```toml
+approvals_reviewer = "user"
+
+[mcp_servers.knowledge-graph.tools.apply_review]
+approval_mode = "prompt"
+```
 
 ### AI가 연결을 제안하기
 
-MCP 설정의 `args`에서 `"mcp"` 뒤에 `"--propose"`를 더하면 AI 앱이 연결을 제안할 수 있다. 터미널을 쓰는 AI는 같은 일을 `kg concept list --ai --json`과 `kg propose`로 한다.
+MCP 설정의 `args`에서 `"mcp"` 뒤에 `"--propose"`를 더하면 AI 앱이 연결을 제안할 수 있다. 이때 생기는 `propose_links`도 노트에 적으므로, 실행 전에 묻게 하려면 위 설정에 같은 모양으로 더한다. 터미널을 쓰는 AI는 같은 일을 `kg concept list --ai --json`과 `kg propose`로 한다.
 
 ```bash
 echo '{"note_id": "노트 ID", "links": [{"relation": "APPLIES", "target_id": "개념 ID", "evidence": "메모에 있는 구절"}],
@@ -101,7 +138,7 @@ echo '{"note_id": "노트 ID", "links": [{"relation": "APPLIES", "target_id": "�
 - AI는 등록한 개념의 ID와 정해진 관계 중에서 고르고, 근거로 `원문`이나 `내 기록`의 구절을 그대로 붙인다. 프로그램이 이를 검사하고, 맞지 않으면 이유를 돌려준다.
 - 대분류가 겹치는 개념과의 `RELATED_TO`만 `참조`에 `자동` 표시와 함께 바로 적는다. 나머지 관계와 새 개념 후보는 `AI 제안`에 적는다.
 - `AI 제안`의 줄을 `참조`로 옮기면 채택한 것이고, 지우면 거절한 것이다. 거절한 제안은 근거가 달라야 다시 적는다.
-- 새 개념을 등록하는 도구는 AI 앱에 주지 않는다. 터미널을 쓰는 AI는 `kg concept`에 `--apply`를 붙일 수 있으므로, 미리보기를 보여 주고 허락받은 뒤에만 실행하도록 지침에 적는다.
+- 새 개념을 만드는 도구는 AI 앱에 주지 않는다. 이미 있는 개념 노트의 등록만 `apply_review`로 할 수 있다. 터미널을 쓰는 AI는 `kg concept`에 `--apply`를 붙일 수 있으므로, 미리보기를 보여 주고 허락받은 뒤에만 실행하도록 지침에 적는다.
 - `Sync/` 노트에는 `Local/` 노트로 가는 연결을 적지 않는다. `Local/` 노트의 제목이 함께 나가지 않게 하려는 것이다.
 
 ## AI 대화를 학습 기록으로 남기기
@@ -121,7 +158,8 @@ Codex에는 `--from codex`로 적는다. 정리는 `kg service install`에 `--ch
 
 1. **모으기** · 내 질문과 AI의 마지막 답만 Vault 밖의 `~/.knowledge-graph-client/chats/`에 둔다. 토큰, 비밀번호, 이메일, 전화번호는 저장하기 전에 가린다. 붙여 넣은 글은 글자 수만 남긴다. 명령 실행 결과와 파일 내용, 하위 에이전트와 스크립트로 돌린 대화, 다른 AI가 보낸 글과 그 답은 모으지 않는다. 노트로 정리하고 30일이 지나면 지운다.
 2. **정리하기** · 30분 동안 멈춘 대화를 한 장으로 요약한다. Claude와의 대화는 `claude`가, Codex와의 대화는 `codex`가 요약하므로 다른 회사로 보내지 않는다. 구독 사용량을 쓰며 하루 20번까지만 부른다. 짧은 대화와 실행만 시킨 대화는 노트로 만들지 않는다. 이어서 나눈 대화는 같은 노트를 고친다.
-3. **관련 노트 붙이기** · 질문에 노트의 제목이나 별칭이 나오면 그 노트를 대화에 붙인다. 이 Mac에서 찾으므로 AI를 부르지 않으며, AI 앱에서 검색할 때와 같은 노트만 보인다.
+3. **같이 볼지 묻기** · 그날 첫 질문 때 바뀐 노트가 있으면, AI가 답한 뒤 같이 볼지 한 번 묻는다. AI에 보이는 노트가 바뀌지 않았으면 묻지 않는다.
+4. **관련 노트 붙이기** · 질문에 노트의 제목이나 별칭이 나오면 그 노트를 대화에 붙인다. 이 Mac에서 찾으므로 AI를 부르지 않으며, AI 앱에서 검색할 때와 같은 노트만 보인다.
 
 대화 직후 Mac을 꺼도 빠지지 않게 다음과 같이 처리한다.
 
@@ -140,7 +178,7 @@ Codex에는 `--from codex`로 적는다. 정리는 `kg service install`에 `--ch
 바꿀 것이 있으면 `~/.knowledge-graph-client/chat.json`에 적는다. 적지 않은 것은 아래 값을 쓴다.
 
 ```json
-{"folder": "Local/Chats", "ai": "off", "exclude": [], "related": true}
+{"folder": "Local/Chats", "ai": "off", "exclude": [], "related": true, "review": true}
 ```
 
 ## 폰 메모를 받을 때

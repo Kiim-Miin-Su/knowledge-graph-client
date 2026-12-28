@@ -211,7 +211,7 @@ class Vault:
                 doc = read((self.root / relative).read_bytes())
                 kind = (doc.props.get("type"), doc.props.get("kind"))
                 if all(isinstance(part, str) for part in kind):
-                    found[kind] |= {h.text for h in _own_headings(doc)}
+                    found[kind] |= {h.text for h in own_headings(doc)}
         return dict(found)
 
     def related(self, note: Note, section: str = "참조") -> list[tuple[str, Note | None]]:
@@ -227,6 +227,35 @@ class Vault:
         """노트에서 [[name]]으로 걸었을 때 가리키는 노트."""
         files = self._names.resolve(note.relative, name, True)
         return self._note_at.get(files[0]) if len(files) == 1 else None
+
+    def unclear(self, note: Note) -> list[markdown.Link]:
+        """대상이 없거나 여럿인 링크. AI 제안은 보지 않는다."""
+        return [
+            link
+            for link in markdown.links(note.doc.body)
+            if note.doc.section_at(link.line) != "AI 제안"
+            and len(self._names.resolve(note.relative, link.target, link.wiki)) != 1
+        ]
+
+    def broken_by_move(self, note: Note, to: str) -> int:
+        """노트를 옮기면 대상이 달라지는 링크의 수. 다른 문서에서 이 노트로 건 링크와 이 노트의 링크를 모두 본다."""
+
+        def moved(relative: str) -> str:
+            return to if relative == note.relative else relative
+
+        after = Names(self.root, [moved(relative) for relative in self._files])
+        for other in self.notes:
+            after.add_titles(moved(other.relative), [other.doc.title, *other.doc.texts("aliases")])
+        broken = 0
+        for relative in self._files:
+            if relative.endswith(".md"):
+                known = self._note_at.get(relative)
+                doc = known.doc if known else read((self.root / relative).read_bytes())
+                for link in markdown.links(doc.body):
+                    before = self._names.resolve(relative, link.target, link.wiki)
+                    now = after.resolve(moved(relative), link.target, link.wiki)
+                    broken += len(before) == 1 and now != [moved(before[0])]
+        return broken
 
     def parents(self) -> dict[str, set[str]]:
         """개념 ID마다 PART_OF로 적은 상위 개념의 ID."""
@@ -268,7 +297,7 @@ class Vault:
     def _check_vocabulary(self, note: Note) -> None:
         """소제목과 대분류가 사용자가 정한 목록에 있는지 본다. 글을 쓰는 일은 막지 않으므로 주의로만 알린다."""
         allowed = self._template_headings.get((note.doc.props.get("type"), note.doc.props.get("kind")))
-        for heading in _own_headings(note.doc) if allowed else ():
+        for heading in own_headings(note.doc) if allowed else ():
             if heading.text not in allowed:
                 message = f"템플릿에 없는 소제목입니다: {heading.text}"
                 note.problems.append(Problem("HEADING", message, note.doc.body_line + heading.line, WARNING))
@@ -333,7 +362,7 @@ class Vault:
             parents[note.id].add(target.id)
 
 
-def _own_headings(doc: Document) -> list[markdown.Heading]:
+def own_headings(doc: Document) -> list[markdown.Heading]:
     """'내 기록'의 ### 소제목. 원문은 받은 글 그대로이므로 보지 않는다."""
     return [h for h in doc.headings if h.level == 3 and doc.section_at(h.line) == "내 기록"]
 

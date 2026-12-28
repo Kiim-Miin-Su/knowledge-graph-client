@@ -49,9 +49,14 @@ class Result:
 class Accepted:
     """검사를 통과한 제안. 어느 구역에 적을지는 부르는 쪽이 정한다."""
 
-    line: str
+    text: str
+    reason: str
     memory: tuple[str, str, str]  # 관계, 대상, 근거
     automatic: bool = False  # 설계 문서가 사용자 확인 없이 반영해도 된다고 정한 연결
+
+    @property
+    def line(self) -> str:
+        return self.text + (" · 자동" if self.automatic else "") + self.reason
 
     @property
     def section(self) -> str:
@@ -88,7 +93,7 @@ def propose(store: Store, registry: Registry, note_id: str, links: list[Link], n
     if len(links) + len(names) > LIMIT:
         raise ProposeError(f"한 번에 {LIMIT}개까지만 제안할 수 있습니다")
     vault = Vault(store.vault)
-    note = _visible(vault, note_id)
+    note = visible(vault, note_id)
     if note is None:  # 숨긴 노트가 있다는 사실도 알리지 않는다
         raise ProposeError("그 note_id의 노트를 찾지 못했습니다")
     if check_structure(note.doc):
@@ -110,14 +115,14 @@ def propose(store: Store, registry: Registry, note_id: str, links: list[Link], n
     if accepted:
         data = note.data
         for section in ("참조", "AI 제안"):
-            data = _insert(data, section, [item.line for item in accepted if item.section == section])
+            data = insert(data, section, [item.line for item in accepted if item.section == section])
         store.replace(note.relative, note.data, data, note_id)
         for item in accepted:  # 노트에 적은 뒤에 기억한다. 먼저 기억하면 저장에 실패했을 때 거절로 보인다.
             registry.save_proposed(note_id, *item.memory)
     return results
 
 
-def _visible(vault: Vault, note_id: str) -> Note | None:
+def visible(vault: Vault, note_id: str) -> Note | None:
     found = vault.by_id.get(note_id, [])
     return found[0] if len(found) == 1 and is_external(found[0].doc) else None
 
@@ -130,30 +135,36 @@ class Judge:
         self._registry = registry
         self._note = note
         self._concepts = {concept.id: concept for concept in concepts(vault, registry, external=True)}
-        self._written = _squash("\n".join(_written(note.doc)))
+        self._written = squash("\n".join(_written(note.doc)))
         self._links = {
             (relation, target.id)
             for section in ("참조", "AI 제안")
             for relation, target in vault.related(note, section)
             if target
         }
-        self._names = {name_key(name) for name in _candidates(note.doc)}
+        self._names = {name_key(name) for name in candidates(note.doc)}
 
     def title(self, note_id: str) -> str:
-        target = _visible(self._vault, note_id)
+        target = visible(self._vault, note_id)
         return target.doc.title if target else note_id
 
-    def link(self, link: Link) -> Accepted:
-        name, target_id = link.relation, link.target_id
-        if name not in RELATIONS:
-            raise Held(f"관계 사전에 없는 이름입니다. 가능한 값: {', '.join(RELATIONS)}")
-        target = _visible(self._vault, target_id)
+    def target(self, target_id: str) -> Note:
+        """이 노트에서 링크를 걸어도 되는 노트."""
+        target = visible(self._vault, target_id)
         if target is None:
-            raise Held("그 target_id의 노트를 찾지 못했습니다. 맞는 개념이 없으면 new_concepts로 보내 주세요")
+            raise Held("그 target_id의 노트를 찾지 못했습니다. 맞는 개념이 없으면 새 개념 후보로 다뤄 주세요")
         if target is self._note:
             raise Held("자기 자신과는 연결하지 않습니다")
         if self._note.relative.startswith("Sync/") and target.relative.startswith("Local/"):
             raise Held("Sync 노트에는 Local 노트의 제목이 들어가는 링크를 적지 않습니다")
+        return target
+
+    def link(self, link: Link, adopting: bool = False) -> Accepted:
+        """adopting은 AI 제안에 있던 연결을 사용자가 채택한 경우다. 전에 낸 제안이라도 거절로 보지 않는다."""
+        name, target_id = link.relation, link.target_id
+        if name not in RELATIONS:
+            raise Held(f"관계 사전에 없는 이름입니다. 가능한 값: {', '.join(RELATIONS)}")
+        target = self.target(target_id)
         wrong_type = type_problem(name, self._note.doc, target.doc)
         if wrong_type:
             raise Held(wrong_type)
@@ -165,12 +176,12 @@ class Judge:
         if name == "PART_OF":
             self._check_parent(target_id)
         evidence = "" if name == "PART_OF" and not link.evidence else self._evidence(link.evidence)
-        self._check_rejected(name, target_id, evidence)
+        if not adopting:
+            self._check_rejected(name, target_id, evidence)
         self._links.add((name, target_id))
         automatic = name == "RELATED_TO" and concept is not None and self._shares_domain(concept)
         reason = f' · 근거: "{evidence}"' if evidence else ""
-        line = f"- {name} {self._wiki(target)}{' · 자동' if automatic else ''}{reason}"
-        return Accepted(line, (name, target_id, evidence), automatic)
+        return Accepted(f"- {name} {self.wiki(target)}", reason, (name, target_id, evidence), automatic)
 
     def name(self, wanted: NewConcept) -> Accepted:
         name = " ".join(wanted.name.split())
@@ -188,12 +199,12 @@ class Judge:
         evidence = self._evidence(wanted.evidence)
         self._check_rejected(_NEW, key, evidence)
         self._names.add(key)
-        line = f'- 새 개념 후보: {name} · 근거: "{evidence}"' + (f" · 비슷한 개념: {self._wiki(similar.note)}" if similar else "")
-        return Accepted(line, (_NEW, key, evidence))
+        reason = f' · 근거: "{evidence}"' + (f" · 비슷한 개념: {self.wiki(similar.note)}" if similar else "")
+        return Accepted(f"- 새 개념 후보: {name}", reason, (_NEW, key, evidence))
 
     def _evidence(self, text: str) -> str:
         """근거가 메모에 그대로 있어야 한다. 지어낸 근거와, AI가 읽은 뒤 바뀐 메모를 함께 거른다."""
-        evidence = _squash(text)
+        evidence = squash(text)
         if not 2 <= len(evidence) <= _EVIDENCE:
             raise Held(f"근거는 2자 이상 {_EVIDENCE}자 이하로 적어 주세요")
         if evidence not in self._written:
@@ -224,14 +235,14 @@ class Judge:
     def _shares_domain(self, concept: Concept) -> bool:
         return bool(set(self._note.doc.texts("domains")) & set(concept.structure.domains))
 
-    def _wiki(self, target: Note) -> str:
+    def wiki(self, target: Note) -> str:
         if self._vault.target(self._note, target.path.stem) is not target:
             raise Held(f"파일명이 겹쳐 링크로 가리킬 수 없습니다: {target.doc.title}")
         title = re.sub(r"[\[\]|`]", " ", target.doc.title)
         return f"[[{target.path.stem}|{title}]]"
 
 
-def _squash(text: str) -> str:
+def squash(text: str) -> str:
     return " ".join(unicodedata.normalize("NFC", text).split())
 
 
@@ -243,12 +254,12 @@ def _written(doc: Document) -> list[str]:
     ]
 
 
-def _candidates(doc: Document) -> list[str]:
+def candidates(doc: Document) -> list[str]:
     lines = ((i, _CANDIDATE.match(line)) for i, line in enumerate(doc.body))
     return [found[1] for i, found in lines if found and doc.section_at(i) == "AI 제안"]
 
 
-def _insert(data: bytes, section: str, new: list[str]) -> bytes:
+def insert(data: bytes, section: str, new: list[str]) -> bytes:
     """구역의 첫 소제목 앞에 줄을 더한다. 이미 있는 줄은 바이트까지 그대로다."""
     if not new:
         return data

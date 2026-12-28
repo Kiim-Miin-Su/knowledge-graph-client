@@ -8,10 +8,10 @@ import sqlite3
 import sys
 import time
 import uuid
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from pathlib import Path
 
-from kgclient import chat, chat_files, chat_writer, concept, propose, service
+from kgclient import chat, chat_files, chat_writer, concept, propose, review, service
 from kgclient.concept import ConceptError, Registry
 from kgclient.index import Index
 from kgclient.intake import convert
@@ -52,6 +52,8 @@ def main(argv: list[str] | None = None) -> int:
             return concepts(store, args)
         if args.command == "propose":
             return propose_links(store)
+        if args.command == "review":
+            return review_changes(store, args.done)
         if args.command == "intake":
             return intake(Vault(root), store, args.apply)
         if args.command == "restore":
@@ -108,6 +110,8 @@ def _parser() -> argparse.ArgumentParser:
     action.add_argument("names", nargs="*", metavar="개념", help="이름이나 ID. 생략하면 등록하지 않은 개념 모두")
     action.add_argument("--apply", action="store_true", help="실제로 등록한다")
     commands.add_parser("propose", help="AI가 고른 연결을 검사해 노트에 적는다. 제안은 표준 입력의 JSON으로 받는다")
+    command = commands.add_parser("review", help="지난번에 함께 본 뒤 바뀐 노트와 빠진 것을 보여준다. 노트는 바꾸지 않는다")
+    command.add_argument("--done", nargs="*", metavar="노트", help="본 것으로 표시한다. ID나 경로를 적고, 생략하면 보여준 노트 모두")
     command = commands.add_parser("pull", help="서버가 수집한 메모를 Sync/Inbox에 받는다")
     command.add_argument("--server", default=os.environ.get("KG_SERVER", "http://127.0.0.1:8080"), help="서버 주소")
     command.add_argument("--watch", type=int, metavar="초", help="멈출 때까지 이 간격으로 되풀이한다")
@@ -264,6 +268,34 @@ def propose_links(store: Store) -> int:
     for result in results:
         print(f"{result.action} {result.item}" + (f": {result.detail}" if result.detail else ""))
     return 1 if any(result.action == propose.HELD for result in results) else 0
+
+
+def review_changes(store: Store, done: list[str] | None) -> int:
+    with closing(State(store)) as state:
+        with Registry(store) as registry:
+            found = review.changed(Vault(store.vault), state, registry)
+        # AI가 명령을 대신 실행하면 출력이 터미널이 아니다. 그때는 숨긴 노트의 제목을 보여 주지 않는다.
+        items = [item for item in found.items if item.visible or sys.stdout.isatty()]
+        if done is not None:
+            chosen = [item for item in items if not done or {item.key, item.note.relative} & set(done)]
+            if done and len(chosen) != len(set(done)):
+                raise StoreError("바뀐 노트 목록에 없는 노트가 있습니다. kg review로 다시 확인해 주세요")
+            for item in chosen:
+                state.save_seen(item.key, review.fingerprint(item.note))
+            print(f"본 것으로 표시함 {len(chosen)}개")
+            return 0
+    for item in items:
+        print(f"{item.note.doc.title or '(제목 없음)'}{'' if item.visible else ' · AI에 숨김'}\n  {item.note.relative}")
+        for missing in item.missing:
+            print(f"  - {missing.detail}")
+        if item.blanks:
+            print(f"  내 기록의 빈 칸: {', '.join(item.blanks)}")
+    print(f"바뀐 노트 {len(items)}개 · 빠진 것이 있는 노트 {sum(bool(item.missing) for item in items)}개")
+    if found.hidden and not sys.stdout.isatty():
+        print(f"AI에 숨긴 노트 중 빠진 것이 있는 노트 {found.hidden}개. 제목은 터미널에서 직접 실행하면 보입니다")
+    if found.writing:
+        print(f"방금 고친 노트 {found.writing}개는 마지막 저장 뒤 10분이 지나면 봅니다")
+    return 0
 
 
 def serve(store: Store, propose: bool) -> int:

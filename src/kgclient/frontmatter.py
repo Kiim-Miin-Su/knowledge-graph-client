@@ -75,6 +75,17 @@ def parse(lines: list[str]) -> dict:
     return value
 
 
+def change(lines: list[str], key: str, literal: str) -> list[str]:
+    """이미 있는 속성 하나의 값을 바꾼다. 여러 줄로 적은 목록도 함께 바꾸고 다른 줄은 그대로 둔다."""
+    start = next((i for i, line in enumerate(lines) if re.match(rf"{re.escape(key)}[ \t]*:", line)), None)
+    if start is None:
+        raise FrontmatterError(f"속성 '{key}'을(를) 찾지 못했습니다")
+    end = start + 1
+    while end < len(lines) and re.match(r"[ \t]+\S|-\s", lines[end]):
+        end += 1
+    return [*lines[:start], f"{key}: {literal}", *lines[end:]]
+
+
 def fill(lines: list[str], props: dict, defaults: list[tuple[str, str]]) -> list[str]:
     """빠진 속성을 끝에 더한다. 비어 있는 id는 그 자리에 채운다."""
     result = list(lines)

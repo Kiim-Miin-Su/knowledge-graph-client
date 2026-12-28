@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+import time
 
 import pytest
 from conftest import note_text
@@ -45,8 +46,12 @@ def test_ai_app_can_search_and_read_allowed_notes(notes, vault, tmp_path):
         ("get_local_note", {"note_id": "a"}),
         ("get_local_note", {"note_id": "mine"}),
     )
-    assert {tool.name for tool in tools} == {"search_local", "get_local_note", "list_concepts"}  # 켜지 않으면 쓰기 도구가 없다
-    assert all(tool.annotations.read_only_hint for tool in tools)
+    assert {tool.name for tool in tools if tool.annotations.read_only_hint} == {
+        "search_local", "get_local_note", "list_concepts", "review_notes",
+    }  # fmt: skip
+    # 켜지 않으면 노트를 바꾸는 도구는 하나이고, 앱이 실행 전에 묻도록 알린다
+    assert [(tool.name, tool.annotations.destructive_hint) for tool in tools if not tool.annotations.read_only_hint] == [("apply_review", True)]
+    assert [tool.name for tool in tools if (tool.meta or {}).get("anthropic/requiresUserInteraction") is True] == ["apply_review"]
     results = found.structured_content["results"]
     assert [result["note_id"] for result in results] == ["a"]
     assert results[0]["passages"][0]["text"] == "READY에서만 된다"
@@ -74,7 +79,7 @@ def test_ai_app_can_propose_only_when_allowed(notes, put, vault, tmp_path):
         ("propose_links", {"note_id": "a", "links": [link]}),
         ("propose_links", {"note_id": "hidden", "links": [link]}),
     )
-    assert [tool.name for tool in tools if not tool.annotations.read_only_hint] == ["propose_links"]
+    assert [tool.name for tool in tools if not tool.annotations.read_only_hint] == ["apply_review", "propose_links"]
     assert [item["id"] for item in listed.structured_content["waiting"]] == ["k1"]
     assert held.structured_content["results"][0]["action"] == "보류"
     assert hidden.is_error
@@ -84,6 +89,28 @@ def test_ai_app_can_propose_only_when_allowed(notes, put, vault, tmp_path):
     assert [item["id"] for item in listed.structured_content["concepts"]] == ["k1"]
     assert done.structured_content["results"][0]["action"] == "제안"
     assert "- APPLIES [[n-k1|보상 트랜잭션]]" in (vault / "Sync/Study/n-a.md").read_text(encoding="utf-8")
+
+
+def test_ai_app_applies_only_what_the_user_picked(notes, put, vault, tmp_path):
+    put("templates/domains.md", "- Dev\n- AI\n")
+    put("Sync/Inbox/n-memo.md", note_text("memo", title="결제 재시도", kind="capture", source="재고를 되돌렸다", ai="external"))
+    for path in vault.rglob("*.md"):
+        os.utime(path, (time.time() - 3600,) * 2)
+    server = build(Store(tmp_path / "state", vault.resolve()))
+    _, (found,) = call(server, ("review_notes", {}))
+    assert "비밀" not in json.dumps(found.structured_content, ensure_ascii=False)
+    memo = next(note for note in found.structured_content["notes"] if note["note_id"] == "memo")
+    link = {"relation": "RELATED_TO", "target_id": "a", "target_title": "결제 취소", "evidence": "재고를 되돌렸다"}
+    asked = {"note_id": "memo", "title": "결제 재시도", "version": memo["version"], "accept": {"kind": "study", "links": [link], "move": True}}
+    wrong = {**asked, "accept": {"links": [{**link, "target_title": "다른 노트"}]}}
+    _, (refused, done, late, rest) = call(
+        server, ("apply_review", wrong), ("apply_review", asked), ("apply_review", asked), ("review_notes", {"skip": ["a"]})
+    )
+    assert refused.is_error and late.is_error  # 제목이 다르거나, 읽은 뒤에 바뀐 노트
+    answer = done.structured_content
+    assert [result["action"] for result in answer["results"]] == ["반영"] * 3 and answer["finished"]
+    assert answer["undo"] == "kg restore 'Sync/Study/n-memo.md'"
+    assert [note["note_id"] for note in rest.structured_content["notes"]] == ["mine"]
 
 
 def test_real_process_speaks_only_the_protocol(notes, vault, tmp_path):
