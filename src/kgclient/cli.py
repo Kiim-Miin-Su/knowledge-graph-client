@@ -68,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "learning":
             return learn(store, args)
         if args.command == "service":
-            service.install(root, store.folder, args.server_dir, args.chat, args.learning)
+            service.install(root, store.folder, args.server_dir, args.chat, args.learning, args.ssh)
             return show_status()
         return held(store, args.take, args.drop)
     except KeyboardInterrupt:
@@ -147,7 +147,9 @@ def _parser() -> argparse.ArgumentParser:
     command = commands.add_parser("service", help="macOS에 로그인하면 자동으로 켜지게 하고, 켜고 끈다")
     actions = command.add_subparsers(dest="action", required=True)
     action = actions.add_parser("install", help="자동 실행을 등록하고 바로 켠다")
-    action.add_argument("--server-dir", type=Path, metavar="폴더", help="이 Mac에서 서버도 켤 때 knowledge-graph-sync 폴더")
+    where = action.add_mutually_exclusive_group()
+    where.add_argument("--server-dir", type=Path, metavar="폴더", help="이 Mac에서 서버도 켤 때 knowledge-graph-sync 폴더")
+    where.add_argument("--ssh", metavar="접속이름", help="서버가 다른 곳에 있을 때, SSH 통로를 열 ~/.ssh/config의 Host 이름")
     action.add_argument("--chat", action="store_true", help="AI 대화도 10분마다 확인해 노트로 정리한다")
     action.add_argument("--learning", action="store_true", help="학습 현황도 10분마다 확인해 보내고, 한 주에 한 번 추천을 고른다")
     actions.add_parser("start", help="지금 켠다")
@@ -514,6 +516,8 @@ def show_status() -> int:
             text = f"멈춤 (종료 코드 {now.exit_code}). 로그를 확인해 주세요"
         elif label == service.SERVER and not service.server_responds():
             text = "켜는 중"
+        elif label == service.TUNNEL and not service.tunnel_responds():
+            text = "연결하는 중. 계속 이러면 로그를 확인해 주세요"
         else:
             text = "켜짐"
         healthy &= now.pid is not None

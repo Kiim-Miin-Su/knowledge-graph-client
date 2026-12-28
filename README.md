@@ -241,9 +241,11 @@ Codex에는 `--from codex`로 적는다. 정리는 `kg service install`에 `--ch
 | `.venv/bin/kg service start` | 다시 켠다. |
 | `.venv/bin/kg service uninstall` | 끄고 자동 실행도 해제한다. 노트와 DB는 지우지 않는다. |
 
-- 서버가 다른 곳에 있으면 `--server-dir`을 빼고 `KG_SERVER`를 지정한다. `kg pull`만 등록된다.
+- 서버가 다른 곳에 있고 SSH로만 접속할 수 있으면 `--server-dir` 대신 `--ssh 접속이름`을 붙인다. 로그인할 때 SSH 통로(`http://127.0.0.1:18080`)를 함께 켜고, 끊기면 다시 잇는다. 접속이름은 `~/.ssh/config`의 `Host`이고, 터미널에서 `ssh 접속이름`이 묻는 것 없이 접속돼야 한다. 손으로 실행하는 `kg pull`과 `kg learning`도 통로를 쓰게 하려면 셸 설정에 `export KG_SERVER=http://127.0.0.1:18080`을 적는다. 이 Mac의 서버로 돌아갈 때는 그 줄을 지우고 새 터미널에서 `--server-dir`로 다시 등록한다.
+- 서버가 https 주소로 열려 있으면 둘 다 빼고 `KG_SERVER`를 지정한다.
+- `--chat`과 `--learning`은 `install`을 다시 실행할 때도 붙인다. 뺀 작업은 해제된다.
 - 등록할 때의 `PATH`와 `JAVA_HOME`을 `~/Library/LaunchAgents/dev.knowledgegraph.*.plist`에 적어 둔다. 폴더를 옮기거나 JDK, Node.js, `codex`의 위치를 바꾸면 `install`을 다시 실행한다. 토큰은 적지 않는다.
-- 오류로 멈추면 자동으로 다시 켠다. 바로 또 멈추면 5분 간격으로 시도한다.
+- 오류로 멈추면 자동으로 다시 켠다. 바로 또 멈추면 5분 간격(SSH 통로는 30초)으로 시도한다.
 
 ## 테스트
 
