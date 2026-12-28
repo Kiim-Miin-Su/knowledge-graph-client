@@ -176,6 +176,15 @@ def test_attaches_named_external_notes_once(put, say):
     assert "note_id a1" in say("me", "보상 트랜잭션이 뭐였지?", session="s2")
 
 
+def test_attaches_note_whose_title_has_a_one_letter_word(put, say):
+    for number, title in enumerate(["낙관적 락", "키 설계", "큐"], 1):
+        put(f"Sync/Study/n-a{number}.md", note_text(f"a{number}", title=title, source="내용").replace('ai: "off"', 'ai: "external"'))
+    assert "note_id a1" in say("me", "JPA에서 낙관적 락은 충돌을 어떻게 찾아?")
+    assert say("me", "키보드 설계 도와줘") is None
+    assert say("me", "큐브 맞추는 법") is None
+    assert "note_id a3" in say("me", "큐에 쌓인 메시지는 언제 지워져?")
+
+
 def test_writes_one_valid_note_and_separates_voices(vault, put, store, say, quiet, ask):
     put("Sync/Study/n-a1.md", note_text("a1", title="재고 되돌리기", source="주문 실패").replace('ai: "off"', 'ai: "external"'))
     put("Local/Study/n-a2.md", note_text("a2", title="주문 실패 재고 비공개", source="숨긴 내용"))

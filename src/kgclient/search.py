@@ -14,6 +14,7 @@ _NEIGHBORS = 200
 _PASSAGES = 2
 _RRF = 60
 _MIN_TITLE = 0.7  # 제목의 조각이 이만큼 글에 나와야 그 노트를 말한 것으로 본다
+_PARTICLES = "은는이가을를의에와과으로만"
 _MIN_COVERAGE = 0.1  # 긴 질문에서 흔한 글자 한 조각만 겹친 노트는 뺀다
 
 
@@ -65,6 +66,8 @@ def named_in(index: Index, text: str, external: bool = False) -> list[Hit]:
     """글에 제목이나 별칭이 나온 노트. 묻지 않은 노트를 보여 주게 되므로 낱말 몇 개만 겹친 노트는 뺀다."""
     index.refresh()
     present = set(tokens(text))
+    # 한 글자 낱말에 조사가 붙으면 "락은"처럼 다른 조각이 되므로, 조사를 뗀 "락"도 나온 것으로 본다.
+    present |= {token[0] for token in present if len(token) == 2 and "가" <= token[0] <= "힣" and token[1] in _PARTICLES}
     scores = {}
     for path, title, aliases in index.db.execute("SELECT path, title, aliases FROM note WHERE ? OR external", (not external,)):
         names = [_coverage(_unique(tokens(name)), " ".join(present)) for name in [title, *aliases.split("\n")]]
