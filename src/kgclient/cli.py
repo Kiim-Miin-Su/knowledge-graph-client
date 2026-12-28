@@ -4,11 +4,15 @@ import argparse
 import difflib
 import os
 import sys
+import time
 import uuid
 from pathlib import Path
 
 from kgclient.intake import convert
+from kgclient.pull import Hold, State, apply, exclusive, pull
 from kgclient.rules import ERROR, Problem
+from kgclient.server import Server, ServerError, keychain_token
+from kgclient.source import SourceError
 from kgclient.store import Store, StoreError
 from kgclient.vault import Vault, VaultError
 
@@ -27,8 +31,14 @@ def main(argv: list[str] | None = None) -> int:
         store = Store(Path(args.state), vault.root)
         if args.command == "intake":
             return intake(vault, store, args.apply)
-        return restore(vault, store, args.path)
-    except (VaultError, StoreError, OSError) as error:
+        if args.command == "restore":
+            return restore(vault, store, args.path)
+        if args.command == "pull":
+            return pull_changes(store, args.server, args.watch)
+        return held(store, args.take, args.drop)
+    except KeyboardInterrupt:
+        return 0
+    except (VaultError, StoreError, ServerError, Hold, SourceError, OSError) as error:
         print(f"중단: {error}", file=sys.stderr)
         return 2
 
@@ -47,6 +57,13 @@ def _parser() -> argparse.ArgumentParser:
     command.add_argument("--apply", action="store_true", help="원본을 백업하고 실제로 저장한다")
     command = commands.add_parser("restore", help="정리하기 전 내용으로 되돌린다")
     command.add_argument("path", help="Vault 기준 경로. 예: Local/Inbox/메모.md")
+    command = commands.add_parser("pull", help="서버가 수집한 메모를 Sync/Inbox에 받는다")
+    command.add_argument("--server", default=os.environ.get("KG_SERVER", "http://127.0.0.1:8080"), help="서버 주소")
+    command.add_argument("--watch", type=int, metavar="초", help="멈출 때까지 이 간격으로 되풀이한다")
+    command = commands.add_parser("held", help="자동으로 반영하지 않고 보류한 변경을 보여준다")
+    choice = command.add_mutually_exclusive_group()
+    choice.add_argument("--take", metavar="ID", help="받은 원문으로 바꾼다. 지금 파일은 백업한다")
+    choice.add_argument("--drop", metavar="ID", help="받은 원문을 버리고 지금 노트를 그대로 둔다")
     return parser
 
 
@@ -104,6 +121,59 @@ def restore(vault: Vault, store: Store, relative: str) -> int:
         raise StoreError("Vault 안의 경로만 되돌릴 수 있습니다")
     backup = store.restore(path.relative_to(vault.root).as_posix())
     print(f"되돌림 {relative} (백업 {backup})")
+    return 0
+
+
+def pull_changes(store: Store, url: str, interval: int | None) -> int:
+    token = os.environ.get("KG_TOKEN") or keychain_token()
+    if not token:
+        raise ServerError("기기 토큰이 없습니다. Keychain 또는 KG_TOKEN에 저장해 주세요")
+    if interval is not None and interval < 1:
+        raise ServerError("--watch 간격은 1초 이상이어야 합니다")
+    server = Server(url, token)
+    while True:
+        try:
+            with exclusive(store):
+                state = State(store)
+                try:
+                    outcomes = pull(store, state, server)
+                finally:
+                    state.close()
+        except (ServerError, StoreError) as error:
+            if interval is None:
+                raise
+            print(f"다음 차례에 다시 시도합니다: {error}", file=sys.stderr, flush=True)
+            outcomes = []
+        for outcome in outcomes:
+            print(f"{outcome.action} {outcome.note_id} {outcome.detail}", flush=True)
+        waiting = sum(outcome.action == "보류" for outcome in outcomes)
+        if interval is None:
+            print(f"변경 {len(outcomes)}건 · 보류 {waiting}건" + (" (kg held로 확인)" if waiting else ""))
+            return 1 if waiting else 0
+        time.sleep(interval)
+
+
+def held(store: Store, take: str | None, drop: str | None) -> int:
+    with exclusive(store):
+        state = State(store)
+        try:
+            items = {item.note_id: (item, reason) for item, reason in state.held()}
+            chosen = take or drop
+            if chosen and chosen not in items:
+                raise StoreError(f"보류한 변경이 없습니다: {chosen}")
+            if take:
+                outcome = apply(Vault(store.vault), store, state, items[take][0], force=True)
+                print(f"{outcome.action} {outcome.note_id} {outcome.detail}")
+            elif drop:
+                state.release(drop)
+                print(f"받은 원문을 버렸습니다: {drop}")
+            else:
+                for item, reason in items.values():
+                    print(f"{item.note_id} {item.title or '(제목 없음)'}\n  이유: {reason}\n  받은 원문:")
+                    print("\n".join(f"    {line}" for line in item.text.split("\n")))
+                print(f"보류 {len(items)}건")
+        finally:
+            state.close()
     return 0
 
 

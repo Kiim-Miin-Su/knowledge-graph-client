@@ -1,6 +1,6 @@
 # knowledge-graph-client
 
-Obsidian Vault의 Markdown 노트를 검사하고, 수집함에 적은 메모를 정해진 형식의 노트로 정리하는 로컬 도구다. 네트워크와 AI를 쓰지 않는다.
+Obsidian Vault의 Markdown 노트를 검사하고, 수집함에 적은 메모를 정해진 형식의 노트로 정리하는 로컬 도구다. 폰에서 Notion에 적은 메모는 [knowledge-graph-sync](https://github.com/Kiim-Miin-Su/knowedge-graph-sync) 서버에서 받아 온다. AI를 쓰지 않고, 노트 내용을 밖으로 보내지 않는다.
 
 ## 설치
 
@@ -22,6 +22,8 @@ export KG_VAULT="$HOME/내-vault"       # Local 또는 Sync 폴더가 들어 있
 | `.venv/bin/kg intake` | 수집함(`Local/Inbox/`, `Sync/Inbox/`) 메모가 어떻게 바뀔지 보여준다. 저장하지 않는다. |
 | `.venv/bin/kg intake --apply` | 원본을 백업하고 저장한다. 파일 위치와 이름은 그대로 둔다. |
 | `.venv/bin/kg restore Local/Inbox/메모.md` | 정리하기 전 내용으로 되돌린다. |
+| `.venv/bin/kg pull` | 서버가 모은 폰 메모를 `Sync/Inbox/`에 받는다. `--watch 30`을 붙이면 30초마다 되풀이한다. |
+| `.venv/bin/kg held` | 자동으로 반영하지 않은 변경과 이유를 보여준다. `--take ID`는 받은 원문을 쓰고 `--drop ID`는 버린다. |
 
 종료 코드는 정상 0, 오류나 보류가 있으면 1, 실행할 수 없으면 2다.
 
@@ -42,10 +44,18 @@ export KG_VAULT="$HOME/내-vault"       # Local 또는 Sync 폴더가 들어 있
 - YAML이 깨졌거나 구역이 일부만 있는 메모는 추측하지 않고 이유와 함께 보류한다.
 - 작성일을 추정하지 않으므로 `created_on`은 자동으로 채우지 않는다.
 
+## 폰 메모를 받을 때
+
+- 노트마다 `원문` 구역만 바꾼다. `내 기록`, `참조`, `AI 제안`과 속성은 그대로 둔다.
+- 제목은 Mac에서 고치지 않은 동안에만 폰을 따라간다.
+- 다음 경우에는 파일을 건드리지 않고 `kg held`에 남긴다: `원문`을 직접 고친 노트, 지웠거나 `Local/`로 옮긴 노트, `sync: false`인 노트, 형식이 깨진 노트.
+- 받은 위치와 보류한 원문은 Vault 밖의 `~/.knowledge-graph-client/sync.sqlite`에 둔다.
+- 기기 토큰은 macOS Keychain(`knowledge-graph` / `device-token`)이나 `KG_TOKEN`에서 읽는다. 서버 주소는 `KG_SERVER`로 바꾸며, 이 Mac 밖의 주소는 https만 쓸 수 있다.
+
 ## 테스트
 
 ```bash
 .venv/bin/python -m pytest
 ```
 
-테스트에는 가짜 메모만 쓴다. `tests/cases/intake.json`은 서버 변환기와 결과를 맞추기 위한 공통 사례다.
+테스트에는 가짜 메모만 쓴다.

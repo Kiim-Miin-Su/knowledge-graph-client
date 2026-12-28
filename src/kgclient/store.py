@@ -43,6 +43,18 @@ class Store:
         _write_new(entry / "record.json", json.dumps(record, ensure_ascii=False, indent=2).encode())
         self._swap(relative, digest(before), after)
 
+    def create(self, relative: str, data: bytes) -> None:
+        """완성된 파일만 나타나게 하고, 같은 이름의 파일이 있으면 덮어쓰지 않는다."""
+        path = self.vault / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = _write_temporary(path.parent, data)
+        try:
+            os.link(temporary, path)
+        except FileExistsError as error:
+            raise StoreError(f"같은 이름의 파일이 이미 있습니다: {relative}") from error
+        finally:
+            temporary.unlink()
+
     def previous_id(self, relative: str, before: bytes) -> str | None:
         """같은 자리의 같은 메모를 되돌렸다가 다시 정리하면 전에 받은 ID를 쓴다."""
         for _, record in self._records(relative):
@@ -78,13 +90,8 @@ class Store:
 
     def _swap(self, relative: str, expected: str, data: bytes) -> None:
         path = self.vault / relative
-        handle, name = tempfile.mkstemp(prefix=".kg-", suffix=".tmp", dir=path.parent)
-        temporary = Path(name)
+        temporary = _write_temporary(path.parent, data)
         try:
-            with os.fdopen(handle, "wb") as file:
-                file.write(data)
-                file.flush()
-                os.fsync(file.fileno())
             shutil.copymode(path, temporary)
             if digest(path.read_bytes()) != expected:
                 raise StoreError(f"처리하는 동안 파일이 바뀌어 저장하지 않았습니다: {relative}")
@@ -94,6 +101,15 @@ class Store:
                 temporary.unlink()
         if digest(path.read_bytes()) != digest(data):
             raise StoreError(f"저장 직후 내용이 다릅니다: {relative}")
+
+
+def _write_temporary(folder: Path, data: bytes) -> Path:
+    handle, name = tempfile.mkstemp(prefix=".kg-", suffix=".tmp", dir=folder)
+    with os.fdopen(handle, "wb") as file:
+        file.write(data)
+        file.flush()
+        os.fsync(file.fileno())
+    return Path(name)
 
 
 def _write_new(path: Path, data: bytes) -> None:

@@ -1,0 +1,297 @@
+import json
+import threading
+from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+
+from kgclient.cli import main
+from kgclient.pull import State, pull
+from kgclient.rules import read, validate
+from kgclient.server import CursorExpired, Incoming, Page, Server, ServerError
+from kgclient.source import new_note, render
+from kgclient.store import Store
+from kgclient.vault import Vault
+
+MEMO = Incoming("a1", 1, "notion:p1", "https://example.com/p1", "결제 취소", "READY에서 가능한가?", ("Dev",))
+PATH = "Sync/Inbox/n-a1.md"
+
+
+class FakeServer:
+    url = "http://127.0.0.1:1"
+
+    def __init__(self):
+        self.pages = []
+        self.cursors = []
+
+    def add(self, *items):
+        self.pages.append(items)
+
+    def changes(self, after):
+        self.cursors.append(after)
+        start = int(after or 0)
+        if start > len(self.pages):
+            raise CursorExpired("다시 시작")
+        items = self.pages[start] if start < len(self.pages) else ()
+        end = min(start + 1, len(self.pages))
+        return Page(list(items), str(end), end < len(self.pages))
+
+
+@pytest.fixture
+def server():
+    return FakeServer()
+
+
+@pytest.fixture
+def store(vault, tmp_path):
+    return Store(tmp_path / "state", vault.resolve())
+
+
+@pytest.fixture
+def sync(store, server):
+    def run():
+        state = State(store)
+        try:
+            return [outcome.action for outcome in pull(store, state, server)]
+        finally:
+            state.close()
+
+    return run
+
+
+def notes(vault):
+    return [note.relative for note in Vault(vault).notes]
+
+
+def edit(vault, before, after, path=PATH):
+    file = vault / path
+    text = file.read_text(encoding="utf-8")
+    assert before in text
+    file.write_text(text.replace(before, after, 1), encoding="utf-8")
+
+
+def test_first_memo_becomes_one_valid_note(vault, server, sync):
+    server.add(MEMO)
+    assert sync() == ["새 노트"]
+    assert sync() == []
+    checked = Vault(vault)
+    checked.check()
+    assert [(n.relative, n.problems) for n in checked.notes] == [(PATH, [])]
+    assert checked.notes[0].doc.props["source_id"] == "notion:p1"
+
+
+def test_judgement_survives_when_the_memo_changes(vault, server, sync):
+    server.add(MEMO)
+    sync()
+    edit(vault, "## 내 기록\n", "## 내 기록\n\nREADY까지만 허용한다.\n")
+    edit(vault, "## 참조\n", "## 참조\n\n- [결정](https://example.com)\n")
+    before = (vault / PATH).read_text(encoding="utf-8")
+    server.add(replace(MEMO, revision=2, text="READY와 PAID에서 가능한가?"))
+    assert sync() == ["갱신"]
+    after = (vault / PATH).read_text(encoding="utf-8")
+    assert after == before.replace("READY에서 가능한가?", "READY와 PAID에서 가능한가?")
+    assert notes(vault) == [PATH]
+
+
+def test_same_memo_received_again_changes_nothing(vault, server, sync):
+    server.add(MEMO)
+    server.add(replace(MEMO, revision=2, domains=("Dev", "CS")))
+    assert sync() == ["새 노트", "그대로"]
+
+
+def test_edited_source_is_held_with_both_versions(vault, server, sync, store):
+    server.add(MEMO)
+    sync()
+    edit(vault, "READY에서", "내가 고친 READY에서")
+    mine = (vault / PATH).read_bytes()
+    server.add(replace(MEMO, revision=2, text="폰에서 고친 글"))
+    assert sync() == ["보류"]
+    assert (vault / PATH).read_bytes() == mine
+    state = State(store)
+    assert [item.text for item, _ in state.held()] == ["폰에서 고친 글"]
+    state.close()
+
+
+def test_held_change_can_be_taken_or_dropped(vault, server, sync, tmp_path, capsys):
+    server.add(MEMO)
+    sync()
+    edit(vault, "READY에서", "내가 고친 READY에서")
+    edit(vault, "## 내 기록\n", "## 내 기록\n\n내 판단\n")
+    server.add(replace(MEMO, revision=2, text="폰에서 고친 글"))
+    sync()
+    command = ["--vault", str(vault), "--state", str(tmp_path / "state"), "held"]
+    assert main(command) == 0
+    assert "폰에서 고친 글" in capsys.readouterr().out
+    assert main([*command, "--take", "a1"]) == 0
+    text = (vault / PATH).read_text(encoding="utf-8")
+    assert "폰에서 고친 글" in text and "내 판단" in text and "내가 고친" not in text
+    assert main([*command, "--drop", "a1"]) == 2
+
+    server.add(replace(MEMO, revision=3, text="다시 자동으로 반영"))
+    assert sync() == ["갱신"]
+
+
+def test_note_deleted_on_mac_is_not_recreated(vault, server, sync):
+    server.add(MEMO)
+    sync()
+    (vault / PATH).unlink()
+    server.add(replace(MEMO, revision=2, text="고침"))
+    assert sync() == ["보류"]
+    assert notes(vault) == []
+
+
+@pytest.mark.parametrize("excluded", ["move", "property"])
+def test_excluded_note_is_not_updated(vault, server, sync, excluded):
+    server.add(MEMO)
+    sync()
+    path = vault / PATH
+    if excluded == "move":
+        path = path.rename(vault / "Local/Study/n-a1.md")
+    else:
+        edit(vault, 'ai: "off"\n', 'ai: "off"\nsync: false\n')
+    before = path.read_bytes()
+    server.add(replace(MEMO, revision=2, text="고침"))
+    assert sync() == ["보류"]
+    assert path.read_bytes() == before
+
+
+def test_note_moved_inside_sync_is_updated_in_place(vault, server, sync):
+    server.add(MEMO)
+    sync()
+    (vault / "Sync/Study").mkdir()
+    (vault / PATH).rename(vault / "Sync/Study/n-a1.md")
+    server.add(replace(MEMO, revision=2, text="고침"))
+    assert sync() == ["갱신"]
+    assert notes(vault) == ["Sync/Study/n-a1.md"]
+
+
+def test_unreadable_note_does_not_create_a_second_file(vault, server, sync):
+    server.add(MEMO)
+    sync()
+    edit(vault, "type: record\n", "type: [\n")
+    server.add(replace(MEMO, revision=2, text="고침"))
+    assert sync() == ["보류"]
+    assert notes(vault) == [PATH]
+
+
+def test_title_follows_the_phone_until_edited_on_mac(vault, server, sync):
+    server.add(MEMO)
+    sync()
+    server.add(replace(MEMO, revision=2, title="결제 취소 조건"))
+    assert sync() == ["갱신"]
+    assert "# 결제 취소 조건\n" in (vault / PATH).read_text(encoding="utf-8")
+    edit(vault, "# 결제 취소 조건\n", "# 내가 붙인 제목\n")
+    server.add(replace(MEMO, revision=3, title="폰 제목", text="고침"))
+    assert sync() == ["갱신"]
+    text = (vault / PATH).read_text(encoding="utf-8")
+    assert "# 내가 붙인 제목\n" in text and "고침" in text
+
+
+def test_restart_from_the_beginning_after_server_reset(vault, server, sync):
+    for revision in (1, 2, 3):
+        server.add(replace(MEMO, revision=revision, text=f"{revision}판"))
+    sync()
+    server.pages = [(replace(MEMO, revision=1, text="3판"),)]
+    assert sync() == ["그대로"]
+    assert server.cursors[-2:] == ["3", None]
+    assert notes(vault) == [PATH]
+
+
+def test_deleted_note_stays_deleted_after_server_reset(vault, server, sync):
+    server.add(MEMO)
+    server.add()
+    sync()
+    (vault / PATH).unlink()
+    server.pages = [(MEMO,)]
+    assert sync() == ["그대로"]
+    assert notes(vault) == []
+
+
+def test_interrupted_run_is_repeated_without_duplicates(vault, server, sync, store):
+    server.add(MEMO)
+    store.create(PATH, new_note(MEMO))  # 파일을 쓴 직후 꺼져서 기록이 남지 않은 상태
+    assert sync() == ["그대로"]
+    server.add(replace(MEMO, revision=2, text="고침"))
+    assert sync() == ["갱신"]
+
+
+def test_crlf_and_other_bytes_are_kept(vault, server, sync):
+    server.add(MEMO)
+    sync()
+    path = vault / PATH
+    path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n") + "끝\u2028줄".encode())
+    server.add(replace(MEMO, revision=2, text="첫 줄\n둘째 줄"))
+    assert sync() == ["갱신"]
+    text = path.read_bytes().decode()
+    assert "첫 줄\r\n둘째 줄\r\n" in text and text.endswith("끝\u2028줄")
+    assert text.count("\n") == text.count("\r\n")
+
+
+def test_notion_text_cannot_break_the_note():
+    body = "# 큰 제목\n<p />\n## 내 기록\n가짜 구역\n\n```\n<p />\n# 주석\n```\n<p />"
+    item = replace(MEMO, title="  {{title}}\n둘째 줄 ", text=body, domains=('따"옴표', "a: b"))
+    doc = read(new_note(item))
+    assert validate(doc) == []
+    assert doc.props["domains"] == ['따"옴표', "a: b"]
+    assert render(item)[:3] == ["### 큰 제목", "", "#### 내 기록"]
+    assert "<p />" in render(item)
+
+
+@pytest.mark.parametrize("change", [{"noteId": "../../x"}, {"noteId": 1}, {"text": None}, {"revision": True}])
+def test_unexpected_server_values_are_rejected(change):
+    value = {
+        "noteId": "a1", "revision": 1, "sourceId": "s", "sourceUrl": "", "title": "", "text": "", "domains": [],
+    }  # fmt: skip
+    Incoming.parse(value)
+    with pytest.raises(ServerError):
+        Incoming.parse({**value, **change})
+
+
+def test_token_is_only_sent_over_https_or_loopback():
+    with pytest.raises(ServerError):
+        Server("http://example.com", "token")
+    Server("https://example.com", "token")
+    Server("http://127.0.0.1:8080", "token")
+
+
+@pytest.fixture
+def http():
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append((self.path, self.headers["Authorization"]))
+            status = 200 if "after" not in self.path else 302 if "move" in self.path else 410
+            self.send_response(status)
+            self.send_header("Location", "/stolen")
+            self.end_headers()
+            self.wfile.write(json.dumps({"items": [], "nextCursor": "e.0", "hasMore": False}).encode())
+
+        def log_message(self, *args):
+            pass
+
+    httpd = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield Server(f"http://127.0.0.1:{httpd.server_port}/", "secret"), seen
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def test_http_contract(http):
+    server, seen = http
+    assert server.changes(None) == Page([], "e.0", False)
+    with pytest.raises(CursorExpired):
+        server.changes("old+/1")
+    with pytest.raises(ServerError):
+        server.changes("move")
+    assert seen[0] == ("/api/v1/sync/changes", "Bearer secret")
+    assert seen[1][0].endswith("?after=old%2B%2F1")
+    assert len(seen) == 3
+
+
+def test_unreachable_server_changes_nothing(vault, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("KG_TOKEN", "token")
+    command = ["--vault", str(vault), "--state", str(tmp_path / "state"), "pull", "--server", "http://127.0.0.1:1"]
+    assert main(command) == 2
+    assert "연결하지 못했습니다" in capsys.readouterr().err
+    assert notes(vault) == []

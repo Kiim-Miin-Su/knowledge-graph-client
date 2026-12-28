@@ -109,6 +109,9 @@ class Vault:
                 if not name.startswith(".") and not (here / name).is_symlink():
                     yield (here / name).relative_to(self.root).as_posix()
 
+    def named(self, name: str) -> list[str]:
+        return sorted(self._by_name.get(_key(name), ()))
+
     def resolve(self, note: Note, link: markdown.Link) -> list[str]:
         """링크가 가리킬 수 있는 파일. 하나면 확정, 없으면 끊김, 여럿이면 모호함이다."""
         if not link.target:
