@@ -295,6 +295,24 @@ def test_does_not_ask_about_an_ended_or_hidden_coaching(concepts, note, say, vau
     assert "코칭" not in say()
 
 
+@pytest.mark.parametrize("shape", ["\n\n{}", "\n\n---\n\n**{}**\n", '\n\n> "{}"', " {}"])
+@pytest.mark.parametrize("gap", [" ", "\n"])
+def test_the_coaching_question_is_not_recorded_as_an_answer(concepts, note, say, store, shape, gap):
+    written(note, "k1", ago(9))
+    asked = re.search(r"'코칭 k1' 코칭.*건너뛴다", say())[0]
+    asked = re.sub(r" (?=\d\. )", gap, asked)
+    answer = "it's the 'lag' of a **consumer group**"
+    event = {"session_id": "claude0", "cwd": "/work", "hook_event_name": "Stop", "last_assistant_message": answer + shape.format(asked)}
+    chat.receive(store, "claude", event)
+    (file,) = chat.spool(store).glob("*.jsonl")
+    assert [line.text for line in chat.read(file) if line.who == "ai"] == [answer]
+
+
+def test_a_coaching_title_with_quotes_is_removed_whole():
+    asked = "'\"lag\"과 'offset' 정리' 코칭(진행 중, 2026-12-28에 받음)을 어떻게 할까요? 1. 끝냈다 2. 계속한다 3. 건너뛴다"
+    assert chat.without_question(f"답\n\n{asked}") == "답"
+
+
 def test_asking_about_the_coaching_can_be_turned_off(concepts, note, changed, say, store):
     written(note, "k1", ago(9))
     (store.folder / "chat.json").write_text('{"coach": false}')

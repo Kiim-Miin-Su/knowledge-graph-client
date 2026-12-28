@@ -121,6 +121,12 @@ def test_fills_only_the_answer_lost_by_power_off_and_writes_the_note_at_once(hom
     assert [o.action for o in chat_writer.write(store, 30, lambda tool, text: summary)] == ["건너뜀"]
 
 
+def test_does_not_fill_the_question_about_changed_notes(home, store):
+    claude(home, (0, me("낙관적 락이 뭐야?")), (3, ai(f"{LONG}\n\n바뀐 노트가 3개 있습니다. 지금 같이 볼까요?")))
+    chat_files.catch_up(store, 30)
+    assert recorded(store) == [("me", "낙관적 락이 뭐야?"), ("ai", LONG.strip())]
+
+
 def test_two_quick_prompts_are_told_apart(home, store):
     chat.append(chat.spool(store) / f"claude-{SESSION}.jsonl", "me", "둘째 질문", "/work/shop", START + timedelta(seconds=5))
     claude(home, (0, me("첫째 질문")), (5, me("둘째 질문")))

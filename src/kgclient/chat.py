@@ -34,6 +34,13 @@ _ANSWERS = re.compile(r"\s*<send_user_message_question_reply>(.*?)</send_user_me
 _COMMAND_NAME = re.compile(r"<command-name>(.*?)</command-name>", re.S)  # 대화 파일에는 명령이 이 모양으로 남는다
 _ARGUMENTS = re.compile(r"<command-args>(.*?)</command-args>", re.S)
 _COMMAND = re.compile(r"\s*/[A-Za-z][\w:-]*\s*$")
+# _question이 답 끝에 붙여 달라고 한 말. 대화의 내용이 아니므로 기록할 때 뗀다. 코칭의 제목에는 따옴표가 들어 있을 수 있다
+_ASKED = re.compile(
+    r"(?:\n\s*-{3,})?\s*(?:> *)?[\"“*_]*(?:"
+    r"바뀐 노트(?: \d+개(?: 중 \d+개)?에 빠진 분류나 연결이|가 \d+개) 있습니다\. 지금 같이 볼까요\?"
+    r"|(?:(?<![^\n\"“*_])'[^\n]*'|'[^'\n]*') 코칭\([^()\n]*에 받음\)을 어떻게 할까요\?\s+1\. 끝냈다\s+2\. 계속한다\s+3\. 건너뛴다"
+    r")[\"”*_]*\s*$"
+)
 
 
 @dataclass(frozen=True)
@@ -101,7 +108,7 @@ def receive(store: Store, tool: str, event: dict) -> str | None:
     if event.get("hook_event_name") == "Stop":
         last = [line.who for line in read(file) if line.who in ("me", "skip")] if file.exists() else []
         if last and last[-1] == "me":
-            append(file, "ai", event.get("last_assistant_message") or "", folder)
+            append(file, "ai", without_question(event.get("last_assistant_message") or ""), folder)
         return None
     prompt = str(event.get("prompt") or "")
     if OTHER_AI.match(prompt) and file.exists():
@@ -128,6 +135,10 @@ def clean(prompt: str) -> str:
     if OTHER_AI.match(prompt) or _NOT_MINE.match(prompt) or _COMMAND.match(prompt):
         return ""
     return _PASTED.sub(lambda found: f"[붙여 넣은 글 {len(found[1])}자]", prompt).strip()
+
+
+def without_question(answer: str) -> str:
+    return _ASKED.sub("", answer)
 
 
 def _answers(text: str) -> str:

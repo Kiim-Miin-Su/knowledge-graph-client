@@ -419,6 +419,23 @@ def test_asks_together_with_related_notes(notes, say):
     assert "note_id k1" in found and "같이 볼까요" in found
 
 
+@pytest.mark.parametrize("shape", ["\n\n{}", "\n\n---\n\n**{}**\n", '\n\n> "{}"', " {}"])
+def test_the_question_is_not_recorded_as_an_answer(notes, say, store, shape):
+    asked = say().split('"')[1]
+    answer = "잠금은 **먼저 읽은 버전**"
+    event = {"session_id": "s1", "cwd": "/work", "hook_event_name": "Stop", "last_assistant_message": answer + shape.format(asked)}
+    chat.receive(store, "claude", event)
+    (file,) = chat.spool(store).glob("*.jsonl")
+    assert [line.text for line in chat.read(file) if line.who == "ai"] == [answer]
+
+
+@pytest.mark.parametrize("asked", ["바뀐 노트 14개 중 8개에 빠진 분류나 연결이 있습니다", "바뀐 노트가 3개 있습니다"])
+def test_only_the_question_at_the_end_is_removed(asked):
+    asked += ". 지금 같이 볼까요?"
+    assert chat.without_question(f"답\n\n{asked}") == "답"
+    assert chat.without_question(f"안내는 '{asked}'라고 묻습니다") == f"안내는 '{asked}'라고 묻습니다"
+
+
 def test_asking_can_be_turned_off(notes, say, store):
     (store.folder / "chat.json").write_text('{"review": false}')
     assert say() is None

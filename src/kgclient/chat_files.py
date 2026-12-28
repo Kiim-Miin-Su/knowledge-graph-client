@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Iterator
 
-from kgclient.chat import OFF, OTHER_AI, Line, Settings, append, clean, load, read, save, spool, stored
+from kgclient.chat import OFF, OTHER_AI, Line, Settings, append, clean, load, read, save, spool, stored, without_question
 from kgclient.store import Store
 
 _CODEX = ("sessions", "archived_sessions")
@@ -111,7 +111,7 @@ def _fill(store: Store, settings: Settings, name: str, said: list[Said], since: 
         raise ValueError("hook은 질문을 받았는데 대화 파일에서는 찾지 못했다. 형식이 바뀐 것 같다")
     after = load(target.with_suffix(".json")).get("after")
     start = max(since, datetime.fromisoformat(after) + _SAME_ANSWER) if after else since  # 이미 정리하고 지운 글은 다시 채우지 않는다
-    wanted = [replace(item, text=stored(clean(item.text) if item.who == "me" else item.text)) for item in said]
+    wanted = [replace(item, text=stored(clean(item.text) if item.who == "me" else without_question(item.text))) for item in said]
     missing = [item for item in wanted if item.text and item.at > start and not settings.excludes(item.folder)]
     left = [line for line in lines if line.who in ("me", "ai")]
     for same in (lambda line, item: line.text == item.text, _near):  # 글이 같은 것을 먼저 짝짓고, 남은 것은 시각으로 짝짓는다
