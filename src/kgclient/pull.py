@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS held (
     vault TEXT, note_id TEXT, reason TEXT NOT NULL, item TEXT NOT NULL, PRIMARY KEY (vault, note_id));
 CREATE TABLE IF NOT EXISTS seen (vault TEXT, note TEXT, fingerprint TEXT NOT NULL, PRIMARY KEY (vault, note));
 CREATE TABLE IF NOT EXISTS asked (vault TEXT PRIMARY KEY, day TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS learning (vault TEXT, name TEXT, value TEXT NOT NULL, PRIMARY KEY (vault, name));
 """
 
 
@@ -88,6 +89,15 @@ class State:
             (self.vault, day),
         )
         return saved.rowcount == 1
+
+    def learning(self, name: str) -> dict:
+        """학습 현황을 마지막으로 보낸 것과 추천을 고르려고 한 것의 기록."""
+        row = self.db.execute("SELECT value FROM learning WHERE vault=? AND name=?", (self.vault, name)).fetchone()
+        return json.loads(row[0]) if row else {}
+
+    def save_learning(self, name: str, value: dict) -> None:
+        row = (self.vault, name, json.dumps(value, ensure_ascii=False))
+        self.db.execute("INSERT OR REPLACE INTO learning VALUES (?, ?, ?)", row)
 
 
 @contextmanager

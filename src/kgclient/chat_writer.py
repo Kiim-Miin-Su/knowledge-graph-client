@@ -145,16 +145,20 @@ def _candidates(store: Store, lines: list[Line], own_id: str) -> list[tuple[str,
 
 
 def summarize(tool: str, text: str) -> dict:
+    return ask_once(tool, chat_note.INSTRUCTIONS, chat_note.SCHEMA, text)
+
+
+def ask_once(tool: str, instructions: str, shape: dict, text: str, model: str = "haiku") -> dict:
     """도구와 파일 접근 없이 한 번만 묻는다. 이 요청이 다시 대화로 기록되지 않게 KG_CHAT을 끈다."""
-    schema = json.dumps(chat_note.SCHEMA, ensure_ascii=False)
+    schema = json.dumps(shape, ensure_ascii=False)
     inherited = ("CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_ENTRYPOINT")  # AI가 이 명령을 실행했을 때 물려받는 값
     environment = {**{name: value for name, value in os.environ.items() if name not in inherited}, "KG_CHAT": "off"}
     with tempfile.TemporaryDirectory(prefix="kg-chat-") as folder:
         answer = Path(folder) / "answer.json"
         if tool == "claude":
             command = [
-                "claude", "-p", "--safe-mode", "--model", "haiku", "--tools", "", "--disallowedTools", "mcp__*",
-                "--strict-mcp-config", "--no-session-persistence", "--system-prompt", chat_note.INSTRUCTIONS,
+                "claude", "-p", "--safe-mode", "--model", model, "--tools", "", "--disallowedTools", "mcp__*",
+                "--strict-mcp-config", "--no-session-persistence", "--system-prompt", instructions,
                 "--output-format", "json", "--json-schema", schema,
             ]  # fmt: skip
         else:
@@ -163,7 +167,7 @@ def summarize(tool: str, text: str) -> dict:
                 "codex", "exec", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check", "-s", "read-only", "-C", folder,
                 "--disable", "hooks", "--output-schema", f"{folder}/schema.json", "-o", str(answer), "-",
             ]  # fmt: skip
-            text = f"{chat_note.INSTRUCTIONS}\n명령을 실행하거나 파일을 읽지 말고 바로 답한다.\n\n{text}"
+            text = f"{instructions}\n명령을 실행하거나 파일을 읽지 말고 바로 답한다.\n\n{text}"
         try:
             done = subprocess.run(command, cwd=folder, env=environment, input=text, capture_output=True, text=True, timeout=_SECONDS)
         except (OSError, subprocess.TimeoutExpired) as error:
@@ -175,11 +179,11 @@ def summarize(tool: str, text: str) -> dict:
                 result = json.loads(done.stdout)
                 value = result.get("structured_output")
                 if result.get("is_error") or not isinstance(value, dict):
-                    raise SummaryError(f"요약을 받지 못했습니다: {str(result.get('result'))[:200]}")
+                    raise SummaryError(f"답을 받지 못했습니다: {str(result.get('result'))[:200]}")
                 return value
             return json.loads(answer.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as error:
-            raise SummaryError("요약 형식을 읽을 수 없습니다") from error
+            raise SummaryError("답의 형식을 읽을 수 없습니다") from error
 
 
 def status(store: Store) -> tuple[int, dict[str, int], list[tuple[str, str]]]:

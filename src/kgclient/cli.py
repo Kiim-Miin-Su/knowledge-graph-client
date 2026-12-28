@@ -8,10 +8,13 @@ import sqlite3
 import sys
 import time
 import uuid
+import webbrowser
 from contextlib import closing, nullcontext
+from datetime import date
 from pathlib import Path
 
-from kgclient import chat, chat_files, chat_writer, concept, propose, review, service
+from kgclient import chat, chat_files, chat_writer, coach, concept, learning, propose, review, service
+from kgclient.coach import CoachError
 from kgclient.concept import ConceptError, Registry
 from kgclient.index import Index
 from kgclient.intake import convert
@@ -23,7 +26,7 @@ from kgclient.search import excerpt, search
 from kgclient.service import ServiceError
 from kgclient.source import SourceError
 from kgclient.store import Store, StoreError
-from kgclient.vault import Vault, VaultError, vault_root
+from kgclient.vault import GOALS, Vault, VaultError, vault_root
 
 _PREVIEW_ID = "00000000-0000-0000-0000-000000000000"
 
@@ -62,13 +65,15 @@ def main(argv: list[str] | None = None) -> int:
             return pull_changes(store, args.server, args.watch)
         if args.command == "chat":
             return chats(store, args)
+        if args.command == "learning":
+            return learn(store, args)
         if args.command == "service":
-            service.install(root, store.folder, args.server_dir, args.chat)
+            service.install(root, store.folder, args.server_dir, args.chat, args.learning)
             return show_status()
         return held(store, args.take, args.drop)
     except KeyboardInterrupt:
         return 0
-    except (VaultError, StoreError, ServerError, ServiceError, Hold, SourceError, ConceptError, ProposeError, OSError, sqlite3.Error) as error:
+    except (VaultError, StoreError, ServerError, ServiceError, Hold, SourceError, ConceptError, ProposeError, CoachError, OSError, sqlite3.Error) as error:
         print(f"중단: {error}", file=sys.stderr)
         return 2
 
@@ -127,11 +132,24 @@ def _parser() -> argparse.ArgumentParser:
     action.add_argument("--idle", type=int, default=30, metavar="분", help="이만큼 멈춘 대화만 정리한다 (기본값: 30)")
     action.add_argument("--watch", type=int, metavar="초", help="멈출 때까지 이 간격으로 되풀이한다")
     actions.add_parser("status", help="기다리는 대화와 정리한 결과를 보여준다")
+    command = commands.add_parser("learning", help="학습 현황을 서버로 보내 화면에서 보고, 코칭의 진행을 남긴다")
+    actions = command.add_subparsers(dest="action", required=True)
+    action = actions.add_parser("send", help="노트를 세어 결과를 보낸다. 노트의 글은 보내지 않는다")
+    action.add_argument("--coach", action="store_true", help="마지막 추천에서 한 주가 지났으면 Claude Code로 새 추천을 고른다. 사용량을 쓴다")
+    action.add_argument("--watch", type=int, metavar="초", help="멈출 때까지 이 간격으로 확인해 달라졌을 때만 보낸다")
+    opening = actions.add_parser("open", help="학습 코칭 화면을 브라우저에서 연다")
+    status = actions.add_parser("status", help="지금 코칭과 마지막으로 보낸 결과를 보여준다")
+    for action in (action, opening, status):
+        action.add_argument("--server", default=os.environ.get("KG_SERVER", "http://127.0.0.1:8080"), help="서버 주소")
+    for name, what in (("log", "한 것을"), ("done", "끝낸 결과를"), ("skip", "건너뛴 이유를")):
+        action = actions.add_parser(name, help=f"지금 코칭에 {what} 남긴다")
+        action.add_argument("text", nargs="+", metavar="글")
     command = commands.add_parser("service", help="macOS에 로그인하면 자동으로 켜지게 하고, 켜고 끈다")
     actions = command.add_subparsers(dest="action", required=True)
     action = actions.add_parser("install", help="자동 실행을 등록하고 바로 켠다")
     action.add_argument("--server-dir", type=Path, metavar="폴더", help="이 Mac에서 서버도 켤 때 knowledge-graph-sync 폴더")
     action.add_argument("--chat", action="store_true", help="AI 대화도 10분마다 확인해 노트로 정리한다")
+    action.add_argument("--learning", action="store_true", help="학습 현황도 10분마다 확인해 보내고, 한 주에 한 번 추천을 고른다")
     actions.add_parser("start", help="지금 켠다")
     actions.add_parser("stop", help="지금 끈다. 다음에 로그인하면 다시 켜진다")
     actions.add_parser("status", help="켜져 있는지 보여준다")
@@ -308,13 +326,17 @@ def serve(store: Store, propose: bool) -> int:
     return 0
 
 
-def pull_changes(store: Store, url: str, interval: int | None) -> int:
+def _connect(url: str) -> Server:
     token = os.environ.get("KG_TOKEN") or keychain_token()
     if not token:
         raise ServerError("기기 토큰이 없습니다. Keychain 또는 KG_TOKEN에 저장해 주세요")
+    return Server(url, token)
+
+
+def pull_changes(store: Store, url: str, interval: int | None) -> int:
+    server = _connect(url)
     if interval is not None and interval < 1:
         raise ServerError("--watch 간격은 1초 이상이어야 합니다")
-    server = Server(url, token)
     last_error = None
     while True:
         try:
@@ -378,6 +400,66 @@ def chat_hook(store: Store, tool: str) -> int:
             print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {tool} {type(error).__name__}: {error}", file=log)
     print(json.dumps(output, ensure_ascii=False))
     return 0
+
+
+def learn(store: Store, args: argparse.Namespace) -> int:
+    if args.action == "send":
+        return send_learning(store, args)
+    if args.action == "open":
+        link = _connect(args.server).login_link()
+        if not webbrowser.open(link):
+            print(f"브라우저를 열지 못했습니다. 5분 안에 이 주소를 직접 열어 주세요: {link}")
+        return 0
+    if args.action == "status":
+        return learning_status(store, args.server)
+    kind = {"log": coach.WORKED, "done": coach.DONE, "skip": coach.SKIPPED}[args.action]
+    current = coach.record(store, kind, " ".join(args.text), date.today())
+    print(f"{coach.WORDS[kind]} 기록함: {current.title}\n  {current.note.relative}")
+    return 0
+
+
+def send_learning(store: Store, args: argparse.Namespace) -> int:
+    server = _connect(args.server)
+    last_error = None
+    while True:
+        try:
+            for line in learning.send(store, server, args.coach, always=args.watch is None):
+                print(line, flush=True)
+            last_error = None
+        except (ServerError, StoreError) as error:
+            if args.watch is None:
+                raise
+            if str(error) != last_error:  # 서버가 꺼져 있는 동안 같은 줄이 쌓이지 않게 한다
+                print(f"다음 차례에 다시 보냅니다: {error}", file=sys.stderr, flush=True)
+            last_error = str(error)
+        if args.watch is None:
+            return 0
+        time.sleep(max(60, args.watch))
+
+
+def learning_status(store: Store, url: str) -> int:
+    with closing(State(store)) as state:
+        sent, tried = state.learning(f"sent:{url.rstrip('/')}"), state.learning("coach")
+    found = learning.collect(store, date.today())
+    current = next((c for c in found.coachings if c.is_open), None)
+    if current:
+        print(f"지금 코칭: {current.title} · {coach.STATUS[current.status]} · {current.picked_on}에 받음\n  {current.note.relative}")
+    else:
+        print("지금 코칭: 없음")
+    chats = sum(bool(record.tool) for record in found.records)
+    print(f"등록한 개념 {len(found.topics)}개 · 목표 {len(found.goals)}개 · 센 노트 {len(found.records) - chats}개 · AI 대화 {chats}개 · 코칭 {len(found.coachings)}개")
+    print(f"마지막으로 보냄: {sent.get('at', '없음')} ({url})")
+    problems = []
+    if "problem" in sent:
+        problems.append(f"보내지 못함 ({sent['tried_at']}): {sent['problem']}")
+    if "problem" in tried:
+        problems.append(f"추천을 고르지 못함 ({tried['tried_at']}): {tried['problem']}")
+    if found.unknown_goals:
+        problems.append(f"{GOALS}에 있지만 등록하지 않은 이름: {', '.join(found.unknown_goals)}")
+    if len(found.sendable) != len(found.coachings):
+        problems.append(f"보내지 않는 코칭 {len(found.coachings) - len(found.sendable)}개: 주제의 등록이 풀렸거나, 추천 칸을 지웠거나, sync: false를 적은 노트")
+    print("\n".join(problems) or "문제 없음")
+    return 1 if problems else 0
 
 
 def held(store: Store, take: str | None, drop: str | None) -> int:

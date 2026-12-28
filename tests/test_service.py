@@ -83,6 +83,13 @@ def test_chat_is_registered_only_when_asked(install, launchd, tmp_path):
     assert service.CHAT not in launchd.jobs
 
 
+def test_learning_is_registered_only_when_asked(install, launchd, tmp_path):
+    folder = tmp_path / "server 폴더"
+    assert install("--server-dir", str(folder), "--learning") == 0
+    assert set(launchd.jobs) == {service.SERVER, service.PULL, service.LEARNING}
+    assert plist(tmp_path, service.LEARNING)["ProgramArguments"][-5:] == ["learning", "send", "--coach", "--watch", "600"]
+
+
 def test_token_is_not_written_to_the_registration(install, tmp_path):
     install()
     for file in (tmp_path / "home/Library/LaunchAgents").iterdir():

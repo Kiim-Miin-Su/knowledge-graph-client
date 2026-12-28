@@ -267,6 +267,12 @@ def http():
             self.end_headers()
             self.wfile.write(json.dumps({"items": [], "nextCursor": "e.0", "hasMore": False}).encode())
 
+        def do_PUT(self):
+            seen.append((self.path, self.headers["Authorization"], self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(400)
+            self.end_headers()
+            self.wfile.write(json.dumps({"detail": "topics가 없습니다"}).encode())
+
         def log_message(self, *args):
             pass
 
@@ -287,6 +293,13 @@ def test_http_contract(http):
     assert seen[0] == ("/api/v1/sync/changes", "Bearer secret")
     assert seen[1][0].endswith("?after=old%2B%2F1")
     assert len(seen) == 3
+
+
+def test_refused_learning_result_shows_the_reason(http):
+    server, seen = http
+    with pytest.raises(ServerError, match="HTTP 400.*topics가 없습니다"):
+        server.send_learning({"topics": "개념"})
+    assert seen == [("/api/v1/learning/snapshot", "Bearer secret", '{"topics": "개념"}'.encode())]
 
 
 def test_unreachable_server_changes_nothing(vault, tmp_path, monkeypatch, capsys):

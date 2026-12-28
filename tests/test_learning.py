@@ -1,0 +1,328 @@
+import json
+import os
+import re
+from datetime import date, datetime, timedelta
+
+import pytest
+from conftest import note_text
+
+from kgclient import coach, learning
+from kgclient.chat_writer import SummaryError
+from kgclient.cli import main
+from kgclient.pull import State
+from kgclient.server import ServerError
+from kgclient.store import Store
+from kgclient.vault import Vault
+
+TODAY = date.today()
+SECRET = "아무도 보면 안 되는 글"
+ANSWER = {
+    "topic": "Outbox", "title": "주문 예제에서 이벤트 유실 재현하기", "why": "최근 30일에 2번 다뤘습니다.",
+    "steps": ["서버를 끄고 이벤트가 사라지는지 본다", "Outbox 테이블을 넣고 되풀이한다"], "doneWhen": "두 결과를 비교한 표",
+}  # fmt: skip
+
+
+def ago(days):
+    return (TODAY - timedelta(days)).isoformat()
+
+
+class FakeServer:
+    url = "http://127.0.0.1:1"
+
+    def __init__(self):
+        self.received = []
+        self.error = None
+
+    def send_learning(self, snapshot):
+        if self.error:
+            raise ServerError(self.error)
+        self.received.append(json.loads(json.dumps(snapshot)))
+
+
+@pytest.fixture
+def run(vault, tmp_path):
+    return lambda *args: main(["--vault", str(vault), "--state", str(tmp_path / "state"), *args])
+
+
+@pytest.fixture
+def store(vault, tmp_path):
+    return Store(tmp_path / "state", vault.resolve())
+
+
+@pytest.fixture
+def server():
+    return FakeServer()
+
+
+@pytest.fixture
+def concepts(run, capsys):
+    """Kafka 아래에 Outbox와 멱등성이 있고 Kafka만 목표로 적는다. DDD는 목표가 아니다."""
+    for args in (("Kafka", "--domain", "Dev"), ("Outbox", "--alias", "아웃박스", "--part-of", "Kafka"), ("멱등성", "--part-of", "Kafka"), ("DDD", "--domain", "Dev")):
+        assert run("concept", "add", *args, "--apply") == 0
+    capsys.readouterr()
+
+
+@pytest.fixture
+def goals(concepts, put):
+    put("templates/goals.md", "# 목표\n\n- kafka\n- 등록 안 한 이름\n")
+
+
+@pytest.fixture
+def note(put):
+    """날짜를 적은 노트를 만든다."""
+
+    def write(note_id, day, folder="Local/Study", source_id="", extra="", **kwargs):
+        text = note_text(note_id, **{"ai": "external", **kwargs})
+        head = f'created_on: "{day}"\n' + (f'source_id: "{source_id}"\n' if source_id else "") + extra
+        return put(f"{folder}/n-{note_id}.md", text.replace("publication_candidate", head + "publication_candidate", 1))
+
+    return write
+
+
+@pytest.fixture
+def send(store, server):
+    def call(pick=True, always=False, answer=ANSWER):
+        asked = []
+
+        def ask(shape, text):
+            asked.append(text)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        call.asked = asked
+        return learning.send(store, server, pick, always, ask)
+
+    return call
+
+
+def collect(store):
+    return learning.collect(store, TODAY)
+
+
+def rows(store):
+    """(주제, 설명, 실습)을 이름으로."""
+    found = collect(store)
+    return [tuple([found.names[id] for id in ids] for ids in (r.topics, r.explained, r.practiced)) for r in found.records]
+
+
+@pytest.mark.parametrize(
+    "text, found",
+    [
+        ("아웃박스를 봤다", ["Outbox"]),
+        ("OUTBOX가 필요한 이유", ["Outbox"]),
+        ("OutboxEvent와 toolbox", []),
+        ("비멱등성", []),
+        ("멱 등성이 아니라 멱등성은", ["멱등성"]),
+    ],
+)
+def test_topics_are_found_by_name(concepts, note, store, text, found):
+    note("a1", ago(1), title="메모", source=text)
+    assert [topics for topics, _, _ in rows(store)] == ([found] if found else [])
+
+
+def test_evidence_counts_only_for_the_subject_of_the_note(concepts, note, store):
+    mine = "### 내가 이해한 내용\n\n#### 요점\n\nKafka로 보내기 전에 DB에 적는다.\n\n### 직접 해 본 것과 결과\n\n- \n"
+    note("a1", ago(1), title="Outbox 정리", mine=mine)
+    [(topics, explained, practiced)] = rows(store)
+    assert sorted(topics) == ["Kafka", "Outbox"]
+    assert (explained, practiced) == (["Outbox"], [])
+
+
+def test_only_phone_memos_prove_something_in_the_source(concepts, note, store):
+    copied = "### 직접 해 본 것은\n\n두 번 보내도 한 번만 처리됐다"
+    note("a1", ago(2), title="멱등성", source=copied)
+    note("a2", ago(1), title="멱등성", source=copied, source_id="notion:p1", folder="Sync/Inbox")
+    assert [practiced for _, _, practiced in rows(store)] == [[], ["멱등성"]]
+
+
+def test_chats_are_mentions_and_never_evidence(concepts, note, store):
+    path = note("c1", ago(1), title="Outbox 질문", source_id="chat:codex:s1", ai="off", mine="### 내가 이해한 내용\n알겠다", folder="Local/Chats")
+    path.write_text(path.read_text() + "\n### 답을 얻지 못한 질문\n\n> 첫 질문\n>\n> 이어진 글\n\n> 둘째 질문\n\n### 다음에 할 것\n\n> 아님\n")
+    [chat] = collect(store).records
+    assert (chat.tool, chat.open_questions, chat.explained) == ("CODEX", 2, ())
+
+
+def test_notes_out_of_sync_and_broken_notes_are_not_counted(concepts, note, put, store):
+    note("a1", ago(1), title="Outbox", extra="sync: false\n")
+    put("Local/Study/broken.md", "---\nid: [\n---\n# Outbox\n")
+    put("Local/Inbox/draft.md", "Outbox 메모")
+    assert collect(store).records == []
+
+
+def test_goals_include_the_concepts_below(goals, store):
+    found = collect(store)
+    assert sorted(found.names[id] for id in found.goals) == ["Kafka", "Outbox", "멱등성"]
+    assert found.unknown_goals == ["등록 안 한 이름"]
+    # 큰 묶음인 Kafka는 권하지 않는다
+    assert [(c.topic, c.rule) for c in found.candidates] == [("Outbox", "GOAL_NOT_STARTED"), ("멱등성", "GOAL_NOT_STARTED")]
+
+
+def test_candidates_put_goals_first_and_skip_what_i_practiced(goals, note, store):
+    for number in range(3):
+        note(f"d{number}", ago(number), title="DDD")
+    note("o1", ago(1), title="아웃박스")
+    note("i1", ago(40), title="멱등성", mine="### 직접 해 본 것과 결과\n했다", ai="off")
+    note("old", ago(31), title="Outbox")
+    assert [(c.topic, c.rule, c.mentions) for c in collect(store).candidates] == [
+        ("Outbox", "MENTIONED_NOT_PRACTICED", 1),
+        ("DDD", "MENTIONED_NOT_PRACTICED", 3),
+    ]
+
+
+def test_hidden_notes_and_concepts_do_not_reach_the_ai(goals, note, store, vault):
+    note("d1", ago(1), title="DDD", ai="off")
+    note("d2", ago(1), title="DDD", ai="off")
+    file = next(n.path for n in Vault(vault).notes if n.doc.title == "Outbox")
+    file.write_text(file.read_text().replace('ai: "external"', 'ai: "off"'))
+    assert [c.topic for c in collect(store).candidates] == ["멱등성"]
+
+
+def test_nothing_written_in_notes_leaves_the_mac(goals, note, send, server, vault):
+    mine = f"### 내가 이해한 내용\n{SECRET}"
+    note("a1", ago(1), title=f"Outbox {SECRET}", source=SECRET, mine=mine, references=f"[{SECRET}](https://example.com/{SECRET})")
+    path = note("c1", ago(1), title=f"Outbox {SECRET}", source=SECRET, source_id="chat:claude:s1", ai="off", folder="Local/Chats")
+    path.write_text(path.read_text() + f"\n### 답을 얻지 못한 질문\n\n> {SECRET}\n")
+    send()
+    coach_note = next(iter((vault / "Local/Coaching").iterdir()))
+    coach_note.write_text(coach_note.read_text().replace("## 내 기록\n", f"## 내 기록\n\n- {TODAY} 진행: {SECRET}\n"))
+    send()
+    for text in (*send.asked, *map(json.dumps, server.received), json.dumps(server.received, ensure_ascii=False)):
+        assert SECRET not in text and "example.com" not in text and "a1" not in re.findall(r'"(\w+)"', text)
+    assert server.received[-1]["coachings"][0]["log"] == [{"date": str(TODAY), "type": "WORKED"}]
+    assert [r["chat"] for r in server.received[-1]["records"]].count({"tool": "CLAUDE", "openQuestions": 1}) == 1
+
+
+def test_a_pick_becomes_one_valid_note(goals, note, send, run, server, vault):
+    note("o1", ago(1), title="Outbox")
+    note("o2", ago(2), title="Outbox")
+    assert [line.split()[0] for line in send()] == ["새", "보냄"]
+    [coaching] = server.received[0]["coachings"]
+    assert coaching == {"by": "CLAUDE", "pickedOn": str(TODAY), "status": "PROPOSED", "log": [], **ANSWER}
+    checked = Vault(vault)
+    checked.check()
+    [made] = [n for n in checked.notes if coach.is_coaching(n)]
+    assert made.problems == [] and "최근 30일에 2번 다뤘지만" in made.data.decode()
+    assert run("check") == 0
+    assert send() == [] and send.asked == []  # 같은 주에는 다시 고르지 않고, 달라진 것이 없으면 보내지 않는다
+
+
+def test_progress_is_kept_and_a_finished_coaching_is_practice(goals, note, send, run, server, vault, capsys):
+    note("o1", ago(1), title="Outbox")
+    send()
+    assert run("learning", "log", "유실을", "재현했다") == 0
+    send()
+    assert server.received[-1]["coachings"][0]["status"] == "STARTED"
+    assert run("learning", "done", "표로 정리했다") == 0
+    path = next(iter((vault / "Local/Coaching").iterdir()))
+    assert f"## 내 기록\n\n- {TODAY} 진행: 유실을 재현했다\n- {TODAY} 끝냄: 표로 정리했다\n\n## 참조\n" in path.read_text()
+    send()
+    last = server.received[-1]
+    assert last["coachings"][0]["status"] == "DONE"
+    assert [r for r in last["records"] if r["practiced"]] == [
+        {"date": str(TODAY), "topics": ["Outbox"], "explained": [], "practiced": ["Outbox"], "chat": None}
+    ]
+    assert "Outbox" not in [c["topic"] for c in last["candidates"]]
+    assert run("check") == 0
+    assert run("learning", "log", "더 했다") == 2
+    assert "진행할 코칭이 없습니다" in capsys.readouterr().err
+
+
+def written(note, note_id, day, mine="", topic="Outbox"):
+    """전에 받은 코칭."""
+    advice = "\n### 고른 이유\n\n이유\n\n### 할 일\n\n1. 하나\n\n### 끝나는 기준\n\n기준\n"
+    path = note(note_id, day, folder="Local/Coaching", source_id=f"coach:claude:{day}", title=f"코칭 {note_id}", mine=mine, references=f"- STUDIES [[{topic}]]")
+    path.write_text(path.read_text() + advice)
+
+
+@pytest.mark.parametrize(
+    "first, second, expected",
+    [
+        ("", "", ["MISSED", "PROPOSED"]),
+        ("- 2026-01-02 끝냄: 결과", "직접 적은 글", ["DONE", "STARTED"]),
+        ("- 2026-01-02 건너뜀", "", ["SKIPPED", "PROPOSED"]),
+        ("- 2026-01-02 진행: 늦게 시작", "", ["STARTED", "MISSED"]),
+        ("", "- 2026-01-02 끝냄: 결과", ["MISSED", "DONE"]),
+    ],
+)
+def test_status_follows_what_i_wrote(concepts, note, vault, first, second, expected):
+    written(note, "k1", ago(20), first)
+    written(note, "k2", ago(3), second)
+    assert [c.status for c in coach.history(Vault(vault))] == expected
+
+
+@pytest.mark.parametrize("days, mine, picks", [(6, "", 0), (7, "", 1), (30, "- 2026-01-02 진행: 하는 중", 0), (30, "- 2026-01-02 끝냄: 결과", 1)])
+def test_a_new_pick_waits_a_week_and_for_the_current_one(goals, note, send, server, days, mine, picks):
+    written(note, "k1", ago(days), mine, topic="멱등성")
+    send()
+    assert len(send.asked) == picks
+    if picks:
+        assert json.loads(send.asked[0])["지난 코칭"] == [{"주제": "멱등성", "결과": "끝냄" if mine else "시작 전", "받은 날": ago(days)}]
+        assert server.received[-1]["coachings"][-1]["topic"] == "Outbox"
+
+
+@pytest.mark.parametrize("answer", [SummaryError("사용 한도"), {**ANSWER, "topic": "DDD"}, {**ANSWER, "steps": []}, {"topic": "Outbox"}])
+def test_a_failed_pick_still_sends_and_is_not_repeated_at_once(goals, send, store, server, vault, answer, monkeypatch):
+    assert send(answer=answer)[0].startswith("추천을 고르지 못함")
+    assert len(server.received) == 1 and not (vault / "Local/Coaching").exists()
+    send(answer=answer)
+    assert send.asked == []
+    state = State(store)
+    before = (datetime.now().astimezone() - timedelta(hours=7)).isoformat()
+    state.save_learning("coach", {"tried_at": before})
+    state.close()
+    send()
+    assert len(send.asked) == 1 and server.received[-1]["coachings"]
+
+
+def test_only_the_latest_result_is_sent_after_the_server_comes_back(goals, note, send, server, run, capsys):
+    server.error = "서버에 연결하지 못했습니다"
+    for number in range(2):
+        note(f"o{number}", ago(number), title="Outbox")
+        with pytest.raises(ServerError):
+            send(pick=False)
+    assert run("learning", "status", "--server", server.url) == 1
+    assert "연결하지 못했습니다" in capsys.readouterr().out
+    server.error = None
+    send(pick=False)
+    assert [len(s["records"]) for s in server.received] == [2]
+    assert run("learning", "status", "--server", server.url) == 1  # 목표 목록에 등록하지 않은 이름이 있다
+    assert "보내지 못함" not in capsys.readouterr().out
+
+
+def test_unchanged_results_are_sent_once_a_day(goals, send, server, monkeypatch):
+    send(pick=False)
+    assert send(pick=False) == []
+
+    class Tomorrow(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) + timedelta(days=1)
+
+    monkeypatch.setattr(learning, "datetime", Tomorrow)
+    assert len(send(pick=False)) == 1
+    assert len(send(pick=False, always=True)) == 1
+
+
+def test_sending_by_hand_does_not_use_ai(goals, run, monkeypatch, server):
+    monkeypatch.setattr("kgclient.cli._connect", lambda url: server)
+    monkeypatch.setattr(coach, "_ask", lambda *args: pytest.fail("AI를 불렀다"))
+    assert run("learning", "send") == 0
+    assert server.received[0]["coachings"] == []
+
+
+def test_note_without_a_date_uses_the_last_edit(concepts, put, store):
+    path = put("Sync/Study/n-a1.md", note_text("a1", title="Outbox"))
+    os.utime(path, (datetime(2026, 1, 2, 12).timestamp(),) * 2)
+    assert collect(store).records[0].date == "2026-01-02"
+
+
+def test_open_uses_a_link_from_the_server_only(run, monkeypatch, capsys):
+    opened = []
+    monkeypatch.setattr("webbrowser.open", lambda link: opened.append(link) or True)
+    monkeypatch.setenv("KG_TOKEN", "secret")
+    for path, code in (("/login/ott?token=t", 0), ("//evil.example.com/", 2)):
+        monkeypatch.setattr("kgclient.server.Server._request", lambda self, method, where, data=None: json.dumps({"path": path}).encode())
+        assert run("learning", "open", "--server", "http://127.0.0.1:8080") == code
+    assert opened == ["http://127.0.0.1:8080/login/ott?token=t"]
+    assert "secret" not in capsys.readouterr().out

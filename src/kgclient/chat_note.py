@@ -68,7 +68,7 @@ def prompt(lines: list[Line], notes: list[tuple[str, str]], budget: int = 40_000
 def new_note(note_id: str, tool: str, session: str, lines: list[Line], summary: dict, notes: list[tuple[str, str]], settings: Settings) -> bytes:
     """notes는 (파일 이름, 제목)이고 순서는 prompt에 준 것과 같다."""
     source, mine, references, suggestion = (f"## {name}" for name in SECTIONS)
-    title = _one_line(summary["title"]).lstrip("# ")[:80] or UNTITLED
+    title = one_line(summary["title"]).lstrip("# ")[:80] or UNTITLED
     parts = sections(tool, lines, summary, notes)
     text = [
         "---",
@@ -79,7 +79,7 @@ def new_note(note_id: str, tool: str, session: str, lines: list[Line], summary: 
         f"domains: {json.dumps(summary['domains'], ensure_ascii=False)}",
         "context_ids: []",
         "aliases: []",
-        f"keywords: {json.dumps([_one_line(word) for word in summary['keywords'][:_ITEMS]], ensure_ascii=False)}",
+        f"keywords: {json.dumps([one_line(word) for word in summary['keywords'][:_ITEMS]], ensure_ascii=False)}",
         f'created_on: "{lines[0].at[:10]}"',
         f'source_id: "chat:{tool}:{session}"',
         'agent_review: "pending"',
@@ -120,14 +120,14 @@ def sections(tool: str, lines: list[Line], summary: dict, notes: list[tuple[str,
             source += [f"### {heading}", "", *rows]
     suggestion = [""]
     linked = [
-        f"[[{notes[item['note'] - 1][0]}|{_link_text(notes[item['note'] - 1][1])}]]: {_one_line(item['text'])}"
+        f"[[{notes[item['note'] - 1][0]}|{_link_text(notes[item['note'] - 1][1])}]]: {one_line(item['text'])}"
         for item in summary["additions"]
         if 1 <= item["note"] <= len(notes)
     ]
     for heading, rows in (
-        ("AI가 설명한 것 (내가 확인하기 전)", [f"- {_one_line(text)}" for text in summary["explained"][:_ITEMS]]),
+        ("AI가 설명한 것 (내가 확인하기 전)", [f"- {one_line(text)}" for text in summary["explained"][:_ITEMS]]),
         ("답을 얻지 못한 질문", quoted(summary["unanswered"])),
-        ("다음에 할 것", [f"- {_one_line(text)}" for text in summary["next"][:_ITEMS]]),
+        ("다음에 할 것", [f"- {one_line(text)}" for text in summary["next"][:_ITEMS]]),
         ("기존 노트에 보탤 것", [f"- {text}" for text in linked[:_ITEMS]]),
     ):
         if rows:
@@ -177,7 +177,7 @@ def _safe(text: str) -> str:
     return text.replace("[[", "[ [").replace("{{", "{ {")
 
 
-def _one_line(text: str) -> str:
+def one_line(text: str) -> str:
     return _safe(" ".join(text.split()))
 
 

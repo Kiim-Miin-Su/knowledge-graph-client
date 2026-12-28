@@ -16,6 +16,7 @@ ROOTS = ("Local", "Sync")
 INBOX = "Inbox"
 TEMPLATES = "templates"
 DOMAINS = f"{TEMPLATES}/domains.md"  # 대분류로 쓸 값을 한 줄에 하나씩 적은 목록
+GOALS = f"{TEMPLATES}/goals.md"  # 목표로 정한 개념의 이름을 한 줄에 하나씩 적은 목록
 _RELATION = re.compile(r"^\s*[-*+][ \t]+([A-Z][A-Z_]+)[ \t]+\[\[")
 _NOTE_NAME = re.compile(r"^n-(.+)\.md$")
 _ITEM = re.compile(r"^\s*[-*+][ \t]+(.+?)\s*$")
@@ -197,9 +198,17 @@ class Vault:
     @cached_property
     def domains(self) -> list[str] | None:
         """사용자가 정한 대분류. 목록 파일이 없으면 None이며 검사하지 않는다."""
-        if DOMAINS not in self._files:
+        return self._items(DOMAINS)
+
+    @cached_property
+    def goals(self) -> list[str]:
+        """사용자가 목표로 정한 개념의 이름."""
+        return self._items(GOALS) or []
+
+    def _items(self, relative: str) -> list[str] | None:
+        if relative not in self._files:
             return None
-        doc = read((self.root / DOMAINS).read_bytes())
+        doc = read((self.root / relative).read_bytes())
         return [item[1] for item in map(_ITEM.match, markdown.mask_code(doc.body)) if item]
 
     @cached_property

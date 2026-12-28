@@ -13,7 +13,8 @@ from pathlib import Path
 SERVER = "dev.knowledgegraph.server"
 PULL = "dev.knowledgegraph.pull"
 CHAT = "dev.knowledgegraph.chat"
-NAMES = {SERVER: "서버", PULL: "메모 받기", CHAT: "대화 정리"}
+LEARNING = "dev.knowledgegraph.learning"
+NAMES = {SERVER: "서버", PULL: "메모 받기", CHAT: "대화 정리", LEARNING: "학습 현황"}
 _SERVER_PORT = 8080
 _STOP_SECONDS = 120
 # 로그인할 때는 터미널 설정을 읽지 않으므로 docker와 java를 찾는 데 필요한 값을 적어 둔다. 비밀값은 넣지 않는다.
@@ -50,12 +51,14 @@ def installed() -> list[str]:
     return [label for label in NAMES if _file(label).exists()]
 
 
-def install(vault: Path, state: Path, server_folder: Path | None, chat: bool = False) -> None:
+def install(vault: Path, state: Path, server_folder: Path | None, chat: bool = False, learning: bool = False) -> None:
     _require_macos()
     kg = [sys.executable, "-m", "kgclient", "--vault", str(vault), "--state", str(state)]
     commands = {PULL: [*kg, "pull", "--watch", "30"]}
     if chat:
         commands[CHAT] = [*kg, "chat", "write", "--watch", "600"]
+    if learning:
+        commands[LEARNING] = [*kg, "learning", "send", "--coach", "--watch", "600"]
     if server_folder:
         script = server_folder.expanduser().resolve() / "run-local.sh"
         if not os.access(script, os.X_OK):

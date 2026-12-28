@@ -1,4 +1,4 @@
-"""서버에서 노트 변경을 읽어 온다. 보내는 내용은 없다."""
+"""서버에서 노트 변경을 읽어 오고 학습 현황을 보낸다."""
 from __future__ import annotations
 
 import json
@@ -76,22 +76,48 @@ class Server:
 
     def changes(self, after: str | None) -> Page:
         query = "?" + urllib.parse.urlencode({"after": after}) if after else ""
-        request = urllib.request.Request(
-            f"{self.url}/api/v1/sync/changes{query}", headers={"Authorization": f"Bearer {self._token}"}
-        )
+        data = self._request("GET", f"/api/v1/sync/changes{query}")
+        try:
+            value = json.loads(data)
+            return Page([Incoming.parse(item) for item in value["items"]], value["nextCursor"], value["hasMore"])
+        except (KeyError, TypeError, ValueError) as error:
+            raise ServerError("서버 응답을 읽을 수 없습니다") from error
+
+    def send_learning(self, snapshot: dict) -> None:
+        self._request("PUT", "/api/v1/learning/snapshot", json.dumps(snapshot, ensure_ascii=False).encode("utf-8"))
+
+    def login_link(self) -> str:
+        """학습 현황 화면에 한 번만 로그인할 수 있는 주소."""
+        data = self._request("POST", "/api/v1/learning/links")
+        try:
+            path = json.loads(data)["path"]
+        except (KeyError, TypeError, ValueError) as error:
+            raise ServerError("서버 응답을 읽을 수 없습니다") from error
+        if not isinstance(path, str) or not path.startswith("/login/"):
+            raise ServerError("서버 응답을 읽을 수 없습니다")
+        return self.url + path
+
+    def _request(self, method: str, path: str, data: bytes | None = None) -> bytes:
+        headers = {"Authorization": f"Bearer {self._token}", **({"Content-Type": "application/json"} if data else {})}
+        request = urllib.request.Request(f"{self.url}{path}", data=data, headers=headers, method=method)
         try:
             with self._opener.open(request, timeout=30) as response:
-                value = json.load(response)
-            return Page([Incoming.parse(item) for item in value["items"]], value["nextCursor"], value["hasMore"])
+                return response.read()
         except urllib.error.HTTPError as error:
             if error.code == 410:
                 raise CursorExpired("서버의 변경 기록이 새로 시작됐습니다") from error
-            hint = ". 기기 토큰을 확인해 주세요" if error.code == 401 else ""
-            raise ServerError(f"서버가 HTTP {error.code}로 답했습니다{hint}") from error
-        except (KeyError, TypeError, ValueError) as error:
-            raise ServerError("서버 응답을 읽을 수 없습니다") from error
+            hint = "기기 토큰을 확인해 주세요" if error.code == 401 else _detail(error)
+            raise ServerError(f"서버가 HTTP {error.code}로 답했습니다{f'. {hint}' if hint else ''}") from error
         except OSError as error:
             raise ServerError(f"서버에 연결하지 못했습니다: {self.url}") from error
+
+
+def _detail(error: urllib.error.HTTPError) -> str:
+    """서버가 적어 준 이유."""
+    try:
+        return str(json.loads(error.read())["detail"])[:200]
+    except (KeyError, TypeError, ValueError, OSError):
+        return ""
 
 
 def keychain_token() -> str | None:
