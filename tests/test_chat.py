@@ -118,7 +118,7 @@ def test_records_only_what_the_user_and_the_ai_said(store, say):
     say("me", "/clear")
     say("me", "<ide_opened_file>/work/a.py</ide_opened_file>\n이 파일 설명해줘")
     say("ai", "설명")
-    assert [(line.who, line.text) for line in lines(store)] == [
+    assert [(line.who, line.text) for line in lines(store) if line.who != "skip"] == [
         ("me", "이 로그 봐줘\n[붙여 넣은 글 10자]"),
         ("me", "이 파일 설명해줘"),
         ("ai", "설명"),
@@ -250,18 +250,118 @@ def test_skips_short_and_useless_chats(vault, store, say, quiet, ask):
     assert len(ask.calls) == 1 and notes(vault) == []
 
 
-def test_gives_up_after_three_failures_and_reports(store, say, quiet, capsys, vault):
+def test_keeps_trying_after_failures_and_reports(store, say, quiet, ask, capsys, vault, monkeypatch):
     conversation(say)
+    quiet()
 
     def broken(tool, text):
         raise chat_writer.SummaryError("로그인이 필요합니다")
 
-    for _ in range(4):
-        quiet()
-        chat_writer.write(store, 60, broken)
-    assert chat_writer.status(store)[0] == 0
+    assert [o.action for o in chat_writer.write(store, 30, broken)] == ["실패"]
+    assert chat_writer.write(store, 30, ask) == []  # 바로 되풀이하지 않는다
     assert main(["--vault", str(vault), "--state", str(store.folder), "chat", "status"]) == 1
     assert "로그인이 필요합니다" in capsys.readouterr().out
+    monkeypatch.setattr(chat_writer, "_WAITS", (0,))
+    for _ in range(5):
+        assert [o.action for o in chat_writer.write(store, 30, broken)] == ["실패"]
+    assert [o.action for o in chat_writer.write(store, 30, ask)] == ["새 노트"]
+    assert chat_writer.status(store) == (0, {"새 노트": 1}, [])
+
+
+def test_half_written_line_does_not_stop_the_rest(vault, store, say, quiet, ask):
+    conversation(say)
+    file = next(chat.spool(store).glob("*.jsonl"))
+    with open(file, "a") as output:
+        output.write('{"who": "me", "te')
+    say("me", "꺼졌다 켠 뒤에 이어서 묻는다")
+    assert [line.text for line in lines(store)][-1] == "꺼졌다 켠 뒤에 이어서 묻는다"
+    conversation(lambda who, text: say(who, text, session="s2"))
+    quiet()
+    assert [o.action for o in chat_writer.write(store, 30, ask)] == ["새 노트", "새 노트"]
+
+
+def test_one_bad_chat_does_not_stop_the_rest(store, say, quiet, monkeypatch, ask):
+    for session in ("s1", "s2"):
+        conversation(lambda who, text: say(who, text, session=session))
+    quiet()
+    real = chat_writer._candidates
+    monkeypatch.setattr(chat_writer, "_candidates", lambda *a: real(*a) if ask.calls else ask("", "") and {}["없음"])
+    assert [o.action for o in chat_writer.write(store, 30, ask)] == ["실패", "새 노트"]
+
+
+def test_continues_a_note_after_power_off_right_after_saving(vault, store, say, quiet, ask, monkeypatch):
+    class PowerOff(BaseException):
+        pass
+
+    def off(*args):
+        create(*args)
+        raise PowerOff
+
+    create = Store.create
+    monkeypatch.setattr(Store, "create", off)
+    conversation(say)
+    quiet()
+    with pytest.raises(PowerOff):
+        chat_writer.write(store, 30, ask)
+    monkeypatch.setattr(Store, "create", create)
+    assert len(notes(vault)) == 1
+    assert [o.action for o in chat_writer.write(store, 30, ask)] == ["갱신"]
+    say("me", "재시도는 몇 번이 좋아?")
+    say("ai", LONG)
+    quiet()
+    assert [o.action for o in chat_writer.write(store, 30, ask)] == ["갱신"]
+    assert len(notes(vault)) == 1
+
+
+def test_chat_continued_after_a_month_becomes_another_note(vault, store, say, quiet, ask):
+    conversation(say)
+    quiet()
+    chat_writer.write(store, 30, ask)
+    first = notes(vault)[0].read_bytes()
+    quiet(31 * 24 * 60)
+    chat_writer.write(store, 30, ask)
+    assert lines(store) == []
+    conversation(say)
+    quiet()
+    assert [o.action for o in chat_writer.write(store, 30, ask)] == ["새 노트"]
+    assert len(notes(vault)) == 2 and first in [note.read_bytes() for note in notes(vault)]
+
+
+def test_survives_records_left_by_power_off_or_the_previous_version(vault, store, say, quiet, ask):
+    conversation(say)
+    file = next(chat.spool(store).glob("*.jsonl"))
+    file.with_suffix(".json").write_text('{"tries": 1, "action": "실패", "detail": "예전 기록"}')
+    (chat.spool(store) / "claude-s2.jsonl").write_text('{"who": "me", "te')
+    quiet()
+    assert sorted(o.action for o in chat_writer.write(store, 30, ask)) == ["건너뜀", "새 노트"]
+    quiet(31 * 24 * 60)
+    assert chat_writer.write(store, 30, ask) == []
+    assert list(chat.spool(store).glob("*.jsonl")) == []
+
+
+def test_question_without_an_answer_is_not_dropped(store, say, quiet, ask):
+    say("me", "주문이 실패하면 재고는 어떻게 되돌리는 게 맞아?")
+    quiet()
+    ask.summary = {**SUMMARY, "judgments": [], "unanswered": [1], "explained": []}
+    assert [o.action for o in chat_writer.write(store, 30, ask)] == ["새 노트"]
+
+
+def test_answers_to_other_ai_are_not_recorded(store, say):
+    say("ai", "프로젝트에 보낸 답")
+    assert lines(store) == []
+    say("me", "내 질문이다")
+    say("ai", "내 질문의 답")
+    say("me", '<relay from="coordinator">다른 AI가 #기록안함을 설명하는 글</relay>')
+    say("ai", "다른 AI에게 한 답")
+    say("me", "다시 내 질문이다")
+    say("ai", "두 번째 답")
+    assert [line.text for line in lines(store) if line.who == "ai"] == ["내 질문의 답", "두 번째 답"]
+
+
+def test_keeps_my_choice_for_a_question_from_codex(store, say):
+    reply = json.dumps([{"questionItemId": "q1", "question": "어느 DB를 쓸까요?", "answer": "PostgreSQL"}], ensure_ascii=False)
+    say("me", f"<send_user_message_question_reply>\n{reply}\n</send_user_message_question_reply>", tool="codex")
+    assert [line.text for line in lines(store)] == ["[AI의 질문: 어느 DB를 쓸까요?]\nPostgreSQL"]
 
 
 def test_stops_at_the_daily_limit(store, say, quiet, ask, monkeypatch):

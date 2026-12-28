@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -12,8 +13,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
-from kgclient import chat_note
-from kgclient.chat import Line, Settings, read, spool
+from kgclient import chat_files, chat_note
+from kgclient.chat import Line, Settings, load, read, save, spool
 from kgclient.index import Index
 from kgclient.search import excerpt, search
 from kgclient.source import fingerprint
@@ -21,7 +22,9 @@ from kgclient.store import Store, StoreError
 from kgclient.vault import Vault
 
 DAILY = 20  # 잘못 돌아도 사용량이 끝없이 늘지 않게 하루에 요약하는 횟수를 막는다
-_TRIES = 3
+# 실패한 대화를 다시 시도할 때까지의 분. 인터넷이나 사용 한도가 돌아올 때까지 포기하지 않되, 이틀째부터는 하루에 한 번만 한다
+_WAITS = (10, 30, 120, 360, 360, 360, 1440)
+_ANSWERING = 6 * 3600  # 답이 없어도 대화 파일이 바뀌고 있으면 아직 답하는 중으로 보고 이만큼까지 기다린다
 _KEEP_DAYS = 30
 _NOTES = 5
 _SECONDS = 180
@@ -42,9 +45,10 @@ class Outcome:
 Ask = Callable[[str, str], dict]
 
 
-def write(store: Store, idle_minutes: int = 60, ask: Ask | None = None) -> list[Outcome]:
+def write(store: Store, idle_minutes: int = 30, ask: Ask | None = None) -> list[Outcome]:
     ask = ask or summarize
     settings = Settings.load(store)
+    busy = chat_files.changed_within(idle_minutes)
     outcomes = []
     for file in sorted(spool(store).glob("*.jsonl"), key=lambda item: item.stat().st_mtime):
         quiet = time.time() - file.stat().st_mtime
@@ -53,25 +57,39 @@ def write(store: Store, idle_minutes: int = 60, ask: Ask | None = None) -> list[
         if done.get("lines") == len(lines):
             if quiet > _KEEP_DAYS * 86400:
                 file.unlink()
-                file.with_suffix(".json").unlink()
+                _save(file, {"part": done.get("part", 0) + 1, "after": lines[-1].at if lines else None})
             continue
-        if quiet < idle_minutes * 60:
+        if quiet < idle_minutes * 60 or _waiting(done):
+            continue
+        if file.stem in busy and quiet < _ANSWERING and _said(lines) and _said(lines)[-1].who == "me":
             continue
         if _used_today(store) >= DAILY:
             break
-        outcome, extra = _write_one(store, settings, file, lines, done, ask)
+        try:
+            outcome, extra = _write_one(store, settings, file, lines, done, ask)
+        except (SummaryError, StoreError, OSError, sqlite3.Error, KeyError, TypeError, ValueError) as error:
+            outcome, extra = Outcome("실패", _name(file)[1], str(error)[:300]), {}
         outcomes.append(outcome)
-        finished = outcome.action != "실패" or done.get("tries", 0) + 1 >= _TRIES
-        _save(file, {**done, "tries": 0 if outcome.action != "실패" else done.get("tries", 0) + 1, **extra,
-                     **({"lines": len(lines)} if finished else {}), "action": outcome.action, "detail": outcome.detail})  # fmt: skip
+        failed = outcome.action == "실패"
+        _save(file, {**_record(file), "tries": done.get("tries", 0) + 1 if failed else 0, "tried_at": _now(), **extra,
+                     **({} if failed else {"lines": len(lines)}), "action": outcome.action, "detail": outcome.detail})  # fmt: skip
     return outcomes
 
 
+def _waiting(done: dict) -> bool:
+    if not done.get("tries") or "tried_at" not in done:
+        return False
+    wait = timedelta(minutes=_WAITS[min(done["tries"], len(_WAITS)) - 1])
+    return datetime.now().astimezone() < datetime.fromisoformat(done["tried_at"]) + wait
+
+
 def _write_one(store: Store, settings: Settings, file: Path, lines: list[Line], done: dict, ask: Ask) -> tuple[Outcome, dict]:
-    tool, _, session = file.stem.partition("-")
+    tool, session = _name(file)
     if _trivial(lines):
         return Outcome("건너뜀", session, "짧은 대화"), {}
-    note_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"knowledge-graph-chat:{tool}:{session}"))
+    # 정리한 지 오래돼 모은 글을 지운 대화를 다시 이어 가면, 예전 노트를 덮지 않고 새 노트로 만든다
+    part = f":{done['part']}" if done.get("part") else ""
+    note_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"knowledge-graph-chat:{tool}:{session}{part}"))
     vault = Vault(store.vault)
     found = vault.by_id.get(note_id, [])
     if len(found) > 1:
@@ -80,32 +98,37 @@ def _write_one(store: Store, settings: Settings, file: Path, lines: list[Line], 
         return Outcome("그대로", session, "사용자가 지운 노트"), {}
     if found:
         current = {name: fingerprint(chat_note.section(found[0].doc, name)) for name in _OWNED}
-        if current != done.get("sections"):
+        if current not in (done.get("sections"), done.get("writing")):
             return Outcome("그대로", session, f"사용자가 고친 구역이 있는 노트: {found[0].relative}"), {}
     notes = _candidates(store, lines, note_id)
-    used = {"asked_at": datetime.now().astimezone().isoformat(timespec="seconds")}
-    try:
-        summary = ask(tool, chat_note.prompt(lines, [(title, text) for _, title, text in notes]))
-        if not summary["keep"] and not found:
-            return Outcome("건너뜀", session, "남길 내용이 없음"), used
-        names = [(name, title) for name, title, _ in notes]
-        parts = chat_note.sections(tool, lines, summary, names)
-        if found:
-            relative, action = found[0].relative, "갱신"
-            store.replace(relative, found[0].data, chat_note.replace(found[0].data, parts), note_id)
-        else:
-            relative, action = f"{settings.folder}/n-{note_id}.md", "새 노트"
-            store.create(relative, chat_note.new_note(note_id, tool, session, lines, summary, names, settings))
-    except (SummaryError, StoreError, KeyError, TypeError, ValueError) as error:
-        return Outcome("실패", session, str(error)[:300]), used
-    return Outcome(action, session, relative), {**used, "sections": {name: fingerprint(rows) for name, rows in parts.items()}}
+    done = {**done, "asked_at": _now()}
+    _save(file, done)
+    summary = ask(tool, chat_note.prompt(lines, [(title, text) for _, title, text in notes]))
+    if not summary["keep"] and not found:
+        return Outcome("건너뜀", session, "남길 내용이 없음"), {}
+    names = [(name, title) for name, title, _ in notes]
+    parts = chat_note.sections(tool, lines, summary, names)
+    written = {name: fingerprint(rows) for name, rows in parts.items()}
+    # 노트를 저장한 직후 꺼져도, 다음에 이 노트를 사용자가 고친 노트로 오해하지 않게 먼저 적어 둔다
+    _save(file, {**done, "writing": written})
+    if found:
+        relative, action = found[0].relative, "갱신"
+        store.replace(relative, found[0].data, chat_note.replace(found[0].data, parts), note_id)
+    else:
+        relative, action = f"{settings.folder}/n-{note_id}.md", "새 노트"
+        store.create(relative, chat_note.new_note(note_id, tool, session, lines, summary, names, settings))
+    return Outcome(action, session, relative), {"sections": written, "writing": None}
 
 
 def _trivial(lines: list[Line]) -> bool:
-    """AI에 물을 필요도 없는 짧은 대화. 애매하면 AI가 keep으로 판단한다."""
+    """AI에 물을 필요도 없는 짧은 대화. 애매하거나 답을 받지 못한 채 끝났으면 AI가 keep으로 판단한다."""
     mine = sum(len(line.text) for line in lines if line.who == "me")
     theirs = sum(len(line.text) for line in lines if line.who == "ai")
-    return mine < 15 or theirs < 300
+    return mine < 15 or (theirs < 300 and _said(lines)[-1].who == "ai")
+
+
+def _said(lines: list[Line]) -> list[Line]:
+    return [line for line in lines if line.who in ("me", "ai")]
 
 
 def _candidates(store: Store, lines: list[Line], own_id: str) -> list[tuple[str, str, str]]:
@@ -177,13 +200,18 @@ def _used_today(store: Store) -> int:
     return sum(datetime.fromisoformat(at) > since for at in asked if at)
 
 
+def _name(file: Path) -> tuple[str, str]:
+    tool, _, session = file.stem.partition("-")
+    return tool, session
+
+
+def _now() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
 def _record(file: Path) -> dict:
-    record = file.with_suffix(".json")
-    return json.loads(record.read_text(encoding="utf-8")) if record.exists() else {}
+    return load(file.with_suffix(".json"))
 
 
 def _save(file: Path, record: dict) -> None:
-    temporary = file.with_suffix(".tmp")
-    temporary.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
-    os.chmod(temporary, 0o600)
-    os.replace(temporary, file.with_suffix(".json"))
+    save(file.with_suffix(".json"), record)

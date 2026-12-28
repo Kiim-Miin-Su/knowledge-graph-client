@@ -10,7 +10,7 @@ import time
 import uuid
 from pathlib import Path
 
-from kgclient import chat, chat_writer, service
+from kgclient import chat, chat_files, chat_writer, service
 from kgclient.index import Index
 from kgclient.intake import convert
 from kgclient.pull import Hold, State, apply, exclusive, pull
@@ -96,7 +96,7 @@ def _parser() -> argparse.ArgumentParser:
     action = actions.add_parser("hook", help="두 도구가 직접 실행한다. 질문과 답을 모으고 관련 노트를 알려 준다")
     action.add_argument("--from", dest="tool", choices=sorted(chat.TOOLS), required=True)
     action = actions.add_parser("write", help="한동안 멈춘 대화를 요약해 노트로 저장한다. 그 도구의 사용량을 쓴다")
-    action.add_argument("--idle", type=int, default=60, metavar="분", help="이만큼 멈춘 대화만 정리한다 (기본값: 60)")
+    action.add_argument("--idle", type=int, default=30, metavar="분", help="이만큼 멈춘 대화만 정리한다 (기본값: 30)")
     action.add_argument("--watch", type=int, metavar="초", help="멈출 때까지 이 간격으로 되풀이한다")
     actions.add_parser("status", help="기다리는 대화와 정리한 결과를 보여준다")
     command = commands.add_parser("service", help="macOS에 로그인하면 자동으로 켜지게 하고, 켜고 끈다")
@@ -235,10 +235,15 @@ def chats(store: Store, args: argparse.Namespace) -> int:
         waiting, counts, failed = chat_writer.status(store)
         print(" · ".join([f"기다림 {waiting}개", *(f"{action} {count}개" for action, count in sorted(counts.items()))]))
         for name, reason in failed:
-            print(f"실패 {name}: {reason}")
-        return 1 if failed else 0
+            print(f"실패, 다시 시도함 {name}: {reason}")
+        unread = chat_files.problems(store)
+        for name, reason in unread.items():
+            print(f"대화 파일을 읽지 못함 {name}: {reason}")
+        return 1 if failed or unread else 0
     while True:
         with exclusive(store, "chat.lock"):
+            for line in chat_files.catch_up(store, args.idle):
+                print(line, flush=True)
             for outcome in chat_writer.write(store, args.idle):
                 print(f"{outcome.action} {outcome.session} {outcome.detail}", flush=True)
         if args.watch is None:
