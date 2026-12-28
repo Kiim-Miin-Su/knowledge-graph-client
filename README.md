@@ -1,6 +1,6 @@
 # knowledge-graph-client
 
-Obsidian Vault의 Markdown 노트를 검사하고, 수집함에 적은 메모를 정해진 형식의 노트로 정리하는 로컬 도구다. 폰에서 Notion에 적은 메모는 [knowledge-graph-sync](https://github.com/Kiim-Miin-Su/knowedge-graph-sync) 서버에서 받아 온다. AI를 쓰지 않고, 노트 내용을 밖으로 보내지 않는다.
+Obsidian Vault의 Markdown 노트를 검사하고, 수집함에 적은 메모를 정해진 형식의 노트로 정리하는 로컬 도구다. 폰에서 Notion에 적은 메모는 [knowledge-graph-sync](https://github.com/Kiim-Miin-Su/knowledge-graph-sync) 서버에서 받아 온다. AI를 쓰지 않고, 노트 내용을 밖으로 보내지 않는다.
 
 ## 설치
 
@@ -51,6 +51,25 @@ export KG_VAULT="$HOME/내-vault"       # Local 또는 Sync 폴더가 들어 있
 - 다음 경우에는 파일을 건드리지 않고 `kg held`에 남긴다: `원문`을 직접 고친 노트, 지웠거나 `Local/`로 옮긴 노트, `sync: false`인 노트, 형식이 깨진 노트.
 - 받은 위치와 보류한 원문은 Vault 밖의 `~/.knowledge-graph-client/sync.sqlite`에 둔다.
 - 기기 토큰은 macOS Keychain(`knowledge-graph` / `device-token`)이나 `KG_TOKEN`에서 읽는다. 서버 주소는 `KG_SERVER`로 바꾸며, 이 Mac 밖의 주소는 https만 쓸 수 있다.
+
+## 자동 실행 (macOS)
+
+로그인하면 서버와 `kg pull`이 함께 켜지게 한다. 터미널에서 켜 둔 서버가 있으면 먼저 `Ctrl+C`로 끈다.
+
+```bash
+.venv/bin/kg --vault "$HOME/내-vault" service install --server-dir "$HOME/knowledge-graph-sync 폴더"
+```
+
+| 명령 | 하는 일 |
+|---|---|
+| `.venv/bin/kg service status` | 켜져 있는지와 로그 위치를 보여준다. |
+| `.venv/bin/kg service stop` | 서버, DB, `kg pull`을 끈다. 다음에 로그인하면 다시 켜진다. |
+| `.venv/bin/kg service start` | 다시 켠다. |
+| `.venv/bin/kg service uninstall` | 끄고 자동 실행도 해제한다. 노트와 DB는 지우지 않는다. |
+
+- 서버가 다른 곳에 있으면 `--server-dir`을 빼고 `KG_SERVER`를 지정한다. `kg pull`만 등록된다.
+- 등록할 때의 `PATH`와 `JAVA_HOME`을 `~/Library/LaunchAgents/dev.knowledgegraph.*.plist`에 적어 둔다. 폴더를 옮기거나 JDK를 바꾸면 `install`을 다시 실행한다. 토큰은 적지 않는다.
+- 오류로 멈추면 자동으로 다시 켠다. 바로 또 멈추면 5분 간격으로 시도한다.
 
 ## 테스트
 

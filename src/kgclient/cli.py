@@ -8,10 +8,12 @@ import time
 import uuid
 from pathlib import Path
 
+from kgclient import service
 from kgclient.intake import convert
 from kgclient.pull import Hold, State, apply, exclusive, pull
 from kgclient.rules import ERROR, Problem
 from kgclient.server import Server, ServerError, keychain_token
+from kgclient.service import ServiceError
 from kgclient.source import SourceError
 from kgclient.store import Store, StoreError
 from kgclient.vault import Vault, VaultError
@@ -21,6 +23,12 @@ _PREVIEW_ID = "00000000-0000-0000-0000-000000000000"
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    if args.command == "service" and args.action != "install":
+        try:
+            return switch(args.action)
+        except (ServiceError, OSError) as error:
+            print(f"중단: {error}", file=sys.stderr)
+            return 2
     if not args.vault:
         print("Vault 폴더를 --vault 또는 환경 변수 KG_VAULT로 지정해 주세요", file=sys.stderr)
         return 2
@@ -35,10 +43,13 @@ def main(argv: list[str] | None = None) -> int:
             return restore(vault, store, args.path)
         if args.command == "pull":
             return pull_changes(store, args.server, args.watch)
+        if args.command == "service":
+            service.install(vault.root, store.folder, args.server_dir)
+            return show_status()
         return held(store, args.take, args.drop)
     except KeyboardInterrupt:
         return 0
-    except (VaultError, StoreError, ServerError, Hold, SourceError, OSError) as error:
+    except (VaultError, StoreError, ServerError, ServiceError, Hold, SourceError, OSError) as error:
         print(f"중단: {error}", file=sys.stderr)
         return 2
 
@@ -64,6 +75,14 @@ def _parser() -> argparse.ArgumentParser:
     choice = command.add_mutually_exclusive_group()
     choice.add_argument("--take", metavar="ID", help="받은 원문으로 바꾼다. 지금 파일은 백업한다")
     choice.add_argument("--drop", metavar="ID", help="받은 원문을 버리고 지금 노트를 그대로 둔다")
+    command = commands.add_parser("service", help="macOS에 로그인하면 자동으로 켜지게 하고, 켜고 끈다")
+    actions = command.add_subparsers(dest="action", required=True)
+    action = actions.add_parser("install", help="자동 실행을 등록하고 바로 켠다")
+    action.add_argument("--server-dir", type=Path, metavar="폴더", help="이 Mac에서 서버도 켤 때 knowledge-graph-sync 폴더")
+    actions.add_parser("start", help="지금 켠다")
+    actions.add_parser("stop", help="지금 끈다. 다음에 로그인하면 다시 켜진다")
+    actions.add_parser("status", help="켜져 있는지 보여준다")
+    actions.add_parser("uninstall", help="끄고 자동 실행도 해제한다")
     return parser
 
 
@@ -131,6 +150,7 @@ def pull_changes(store: Store, url: str, interval: int | None) -> int:
     if interval is not None and interval < 1:
         raise ServerError("--watch 간격은 1초 이상이어야 합니다")
     server = Server(url, token)
+    last_error = None
     while True:
         try:
             with exclusive(store):
@@ -142,8 +162,12 @@ def pull_changes(store: Store, url: str, interval: int | None) -> int:
         except (ServerError, StoreError) as error:
             if interval is None:
                 raise
-            print(f"다음 차례에 다시 시도합니다: {error}", file=sys.stderr, flush=True)
-            outcomes = []
+            if str(error) != last_error:  # 서버가 꺼져 있는 동안 같은 줄이 쌓이지 않게 한다
+                print(f"다음 차례에 다시 시도합니다: {error}", file=sys.stderr, flush=True)
+            last_error = str(error)
+            time.sleep(interval)
+            continue
+        last_error = None
         for outcome in outcomes:
             print(f"{outcome.action} {outcome.note_id} {outcome.detail}", flush=True)
         waiting = sum(outcome.action == "보류" for outcome in outcomes)
@@ -175,6 +199,41 @@ def held(store: Store, take: str | None, drop: str | None) -> int:
         finally:
             state.close()
     return 0
+
+
+def switch(action: str) -> int:
+    if action == "uninstall":
+        service.uninstall()
+        print("껐습니다. 이제 로그인해도 자동으로 켜지지 않습니다")
+        return 0
+    if action == "stop":
+        service.stop()
+        print("껐습니다. 다음에 로그인하면 다시 켜집니다")
+        return 0
+    if action == "start":
+        service.start()
+    return show_status()
+
+
+def show_status() -> int:
+    labels = service.installed()
+    if not labels:
+        print("자동 실행이 등록돼 있지 않습니다")
+        return 1
+    healthy = True
+    for label in labels:
+        now = service.status(label)
+        if not now.loaded:
+            text = "꺼짐"
+        elif now.pid is None:
+            text = f"멈춤 (종료 코드 {now.exit_code}). 로그를 확인해 주세요"
+        elif label == service.SERVER and not service.server_responds():
+            text = "켜는 중"
+        else:
+            text = "켜짐"
+        healthy &= now.pid is not None
+        print(f"{service.NAMES[label]}: {text}\n  로그: {service.log_file(label)}")
+    return 0 if healthy else 1
 
 
 def _print_problems(relative: str, problems: list[Problem]) -> None:
