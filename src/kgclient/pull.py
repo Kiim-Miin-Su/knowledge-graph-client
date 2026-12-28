@@ -74,14 +74,14 @@ class State:
 
 
 @contextmanager
-def exclusive(store: Store):
+def exclusive(store: Store, name: str = "sync.lock"):
     """자동 실행과 수동 실행이 같은 노트를 동시에 쓰지 않게 한다."""
     store.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with open(store.folder / "sync.lock", "w") as file:
+    with open(store.folder / name, "w") as file:
         try:
             fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
-            raise StoreError("다른 kg 명령이 동기화 중입니다. 끝난 뒤 다시 실행해 주세요") from error
+            raise StoreError("다른 kg 명령이 같은 일을 하고 있습니다. 끝난 뒤 다시 실행해 주세요") from error
         yield
 
 

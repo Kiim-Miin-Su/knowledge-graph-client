@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import json
 import os
 import sqlite3
 import sys
@@ -9,7 +10,7 @@ import time
 import uuid
 from pathlib import Path
 
-from kgclient import service
+from kgclient import chat, chat_writer, service
 from kgclient.index import Index
 from kgclient.intake import convert
 from kgclient.pull import Hold, State, apply, exclusive, pull
@@ -50,8 +51,10 @@ def main(argv: list[str] | None = None) -> int:
             return restore(store, args.path)
         if args.command == "pull":
             return pull_changes(store, args.server, args.watch)
+        if args.command == "chat":
+            return chats(store, args)
         if args.command == "service":
-            service.install(root, store.folder, args.server_dir)
+            service.install(root, store.folder, args.server_dir, args.chat)
             return show_status()
         return held(store, args.take, args.drop)
     except KeyboardInterrupt:
@@ -88,10 +91,19 @@ def _parser() -> argparse.ArgumentParser:
     choice = command.add_mutually_exclusive_group()
     choice.add_argument("--take", metavar="ID", help="받은 원문으로 바꾼다. 지금 파일은 백업한다")
     choice.add_argument("--drop", metavar="ID", help="받은 원문을 버리고 지금 노트를 그대로 둔다")
+    command = commands.add_parser("chat", help="Claude Code, Codex와 나눈 대화를 학습 기록으로 남긴다")
+    actions = command.add_subparsers(dest="action", required=True)
+    action = actions.add_parser("hook", help="두 도구가 직접 실행한다. 질문과 답을 모으고 관련 노트를 알려 준다")
+    action.add_argument("--from", dest="tool", choices=sorted(chat.TOOLS), required=True)
+    action = actions.add_parser("write", help="한동안 멈춘 대화를 요약해 노트로 저장한다. 그 도구의 사용량을 쓴다")
+    action.add_argument("--idle", type=int, default=60, metavar="분", help="이만큼 멈춘 대화만 정리한다 (기본값: 60)")
+    action.add_argument("--watch", type=int, metavar="초", help="멈출 때까지 이 간격으로 되풀이한다")
+    actions.add_parser("status", help="기다리는 대화와 정리한 결과를 보여준다")
     command = commands.add_parser("service", help="macOS에 로그인하면 자동으로 켜지게 하고, 켜고 끈다")
     actions = command.add_subparsers(dest="action", required=True)
     action = actions.add_parser("install", help="자동 실행을 등록하고 바로 켠다")
     action.add_argument("--server-dir", type=Path, metavar="폴더", help="이 Mac에서 서버도 켤 때 knowledge-graph-sync 폴더")
+    action.add_argument("--chat", action="store_true", help="AI 대화도 10분마다 확인해 노트로 정리한다")
     actions.add_parser("start", help="지금 켠다")
     actions.add_parser("stop", help="지금 끈다. 다음에 로그인하면 다시 켜진다")
     actions.add_parser("status", help="켜져 있는지 보여준다")
@@ -214,6 +226,39 @@ def pull_changes(store: Store, url: str, interval: int | None) -> int:
             print(f"변경 {len(outcomes)}건 · 보류 {waiting}건" + (" (kg held로 확인)" if waiting else ""))
             return 1 if waiting else 0
         time.sleep(interval)
+
+
+def chats(store: Store, args: argparse.Namespace) -> int:
+    if args.action == "hook":
+        return chat_hook(store, args.tool)
+    if args.action == "status":
+        waiting, counts, failed = chat_writer.status(store)
+        print(" · ".join([f"기다림 {waiting}개", *(f"{action} {count}개" for action, count in sorted(counts.items()))]))
+        for name, reason in failed:
+            print(f"실패 {name}: {reason}")
+        return 1 if failed else 0
+    while True:
+        with exclusive(store, "chat.lock"):
+            for outcome in chat_writer.write(store, args.idle):
+                print(f"{outcome.action} {outcome.session} {outcome.detail}", flush=True)
+        if args.watch is None:
+            return 0
+        time.sleep(max(60, args.watch))
+
+
+def chat_hook(store: Store, tool: str) -> int:
+    """기록에 실패해도 대화를 막지 않는다. 이유는 로그에만 남긴다."""
+    output = {}
+    try:
+        event = json.load(sys.stdin)
+        related = chat.receive(store, tool, event)
+        if related:
+            output = {"hookSpecificOutput": {"hookEventName": event["hook_event_name"], "additionalContext": related}}
+    except Exception as error:
+        with open(chat.spool(store) / "hook.log", "a", encoding="utf-8") as log:
+            print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {tool} {type(error).__name__}: {error}", file=log)
+    print(json.dumps(output, ensure_ascii=False))
+    return 0
 
 
 def held(store: Store, take: str | None, drop: str | None) -> int:

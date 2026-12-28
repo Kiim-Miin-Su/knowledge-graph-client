@@ -74,6 +74,15 @@ def test_install_registers_and_starts_both(install, launchd, vault, tmp_path, ca
     assert "서버: 켜짐" in capsys.readouterr().out
 
 
+def test_chat_is_registered_only_when_asked(install, launchd, tmp_path):
+    folder = tmp_path / "server 폴더"
+    assert install("--server-dir", str(folder), "--chat") == 0
+    assert set(launchd.jobs) == {service.SERVER, service.PULL, service.CHAT}
+    assert plist(tmp_path, service.CHAT)["ProgramArguments"][-4:] == ["chat", "write", "--watch", "600"]
+    assert install("--server-dir", str(folder)) == 0
+    assert service.CHAT not in launchd.jobs
+
+
 def test_token_is_not_written_to_the_registration(install, tmp_path):
     install()
     for file in (tmp_path / "home/Library/LaunchAgents").iterdir():

@@ -1,6 +1,6 @@
 # knowledge-graph-client
 
-Obsidian Vault의 Markdown 노트를 검사하고, 수집함에 적은 메모를 정해진 형식의 노트로 정리하는 로컬 도구다. 폰에서 Notion에 적은 메모는 [knowledge-graph-sync](https://github.com/Kiim-Miin-Su/knowledge-graph-sync) 서버에서 받아 온다. 스스로 AI를 부르지 않는다. AI 앱을 직접 연결했을 때만, 그 앱이 검색한 노트가 앱으로 전달된다.
+Obsidian Vault의 Markdown 노트를 검사하고, 수집함에 적은 메모를 정해진 형식의 노트로 정리하는 로컬 도구다. 폰에서 Notion에 적은 메모는 [knowledge-graph-sync](https://github.com/Kiim-Miin-Su/knowledge-graph-sync) 서버에서 받아 온다. 기본으로는 AI를 부르지 않는다. AI 앱을 직접 연결했을 때만, 그 앱이 검색한 노트가 앱으로 전달된다. AI 대화 기록을 켰을 때만, 대화를 요약하려고 그 대화를 나눈 도구를 한 번씩 부른다.
 
 ## 설치
 
@@ -24,6 +24,7 @@ export KG_VAULT="$HOME/내-vault"       # Local 또는 Sync 폴더가 들어 있
 | `.venv/bin/kg restore Local/Inbox/메모.md` | 정리하기 전 내용으로 되돌린다. |
 | `.venv/bin/kg search 결제 취소` | 내 노트를 찾는다. `--exact`는 적은 그대로만, `--ai`는 AI 앱에 보이는 노트에서만 찾는다. |
 | `.venv/bin/kg pull` | 서버가 모은 폰 메모를 `Sync/Inbox/`에 받는다. `--watch 30`을 붙이면 30초마다 되풀이한다. |
+| `.venv/bin/kg chat status` | AI 대화 중 정리를 기다리는 것과 정리한 결과를 보여준다. |
 | `.venv/bin/kg held` | 자동으로 반영하지 않은 변경과 이유를 보여준다. `--take ID`는 받은 원문을 쓰고 `--drop ID`는 버린다. |
 
 종료 코드는 정상 0, 오류나 보류가 있으면 1, 실행할 수 없으면 2다.
@@ -69,6 +70,36 @@ Python 3.11 이상에서 `.venv/bin/pip install -e '.[mcp]'`로 추가 설치한
 
 **AI 앱이 찾은 노트의 내용은 그 앱의 회사로 전송된다.** 그래서 `Sync/`에 있고 속성이 `ai: "external"`인 노트만 보인다. `Local/`의 노트, `ai`가 `off`나 `local`인 노트, `sync: false`인 노트, 형식을 읽을 수 없는 노트는 보이지 않고 연결을 따라갈 때도 지나지 않는다. 폰에서 새로 받는 메모는 `external`로 만들어지며, 숨기려면 `off`로 바꾼다. AI 앱은 노트를 읽기만 한다.
 
+## AI 대화를 학습 기록으로 남기기
+
+Claude Code와 Codex의 hook에 아래 명령을 등록하면, 부탁하지 않아도 대화가 `Local/Chats/`의 노트로 정리된다.
+
+| 도구 | 파일 | 등록할 사건 |
+|---|---|---|
+| Claude Code (터미널, VS Code, 데스크톱 앱의 Code 탭) | `~/.claude/settings.json`의 `hooks` | `UserPromptSubmit`, `Stop` |
+| Codex | `~/.codex/hooks.json`의 `hooks`. 등록한 뒤 Codex에서 `/hooks`로 승인한다 | `UserPromptSubmit`, `Stop` |
+
+```json
+{"hooks": [{"type": "command", "timeout": 5, "command": "/절대/경로/.venv/bin/kg --vault /절대/경로/내-vault chat hook --from claude"}]}
+```
+
+Codex에는 `--from codex`로 적는다. 정리는 `kg service install`에 `--chat`을 붙이면 10분마다 확인하고, `kg chat write`로 직접 할 수도 있다.
+
+1. **모으기** · 내 질문과 AI의 마지막 답만 Vault 밖의 `~/.knowledge-graph-client/chats/`에 둔다. 토큰, 비밀번호, 이메일, 전화번호는 저장하기 전에 가린다. 붙여 넣은 글은 글자 수만 남긴다. 명령 실행 결과와 파일 내용, 하위 에이전트와 스크립트로 돌린 대화는 모으지 않는다. 노트로 정리하고 30일이 지나면 지운다.
+2. **정리하기** · 60분 동안 멈춘 대화를 한 장으로 요약한다. Claude와의 대화는 `claude`가, Codex와의 대화는 `codex`가 요약하므로 다른 회사로 보내지 않는다. 구독 사용량을 쓰며 하루 20번까지만 부른다. 짧은 대화와 실행만 시킨 대화는 노트로 만들지 않는다. 이어서 나눈 대화는 같은 노트를 고친다.
+3. **관련 노트 붙이기** · 질문에 노트의 제목이나 별칭이 나오면 그 노트를 대화에 붙인다. 이 Mac에서 찾으므로 AI를 부르지 않으며, AI 앱에서 검색할 때와 같은 노트만 보인다.
+
+- `원문`에는 내가 쓴 글을 그대로 옮기고, AI가 쓴 요약은 모두 `AI 제안`에 둔다. `내 기록`은 비워 둔다. 기존 노트는 고치지 않고, 보탤 내용이 있으면 대화 노트에 링크와 함께 적는다.
+- 모양이 정해진 비밀값만 가린다. 사람 이름이나 회사 내용은 걸러지지 않으므로, 남기면 안 되는 폴더는 `exclude`에 적고 남기면 안 되는 대화에는 `#기록안함`이라고 쓴다.
+- `원문`이나 `AI 제안`을 직접 고친 노트와 지운 노트는 다시 건드리지 않는다.
+- Claude와 ChatGPT의 웹, 모바일, 데스크톱 일반 채팅, Cowork, 클라우드에서 실행한 세션은 이 Mac의 hook을 실행하지 않아 기록되지 않는다.
+
+바꿀 것이 있으면 `~/.knowledge-graph-client/chat.json`에 적는다. 적지 않은 것은 아래 값을 쓴다.
+
+```json
+{"folder": "Local/Chats", "ai": "off", "exclude": [], "related": true}
+```
+
 ## 폰 메모를 받을 때
 
 - 노트마다 `원문` 구역만 바꾼다. `내 기록`, `참조`, `AI 제안`과 속성은 그대로 둔다.
@@ -93,7 +124,7 @@ Python 3.11 이상에서 `.venv/bin/pip install -e '.[mcp]'`로 추가 설치한
 | `.venv/bin/kg service uninstall` | 끄고 자동 실행도 해제한다. 노트와 DB는 지우지 않는다. |
 
 - 서버가 다른 곳에 있으면 `--server-dir`을 빼고 `KG_SERVER`를 지정한다. `kg pull`만 등록된다.
-- 등록할 때의 `PATH`와 `JAVA_HOME`을 `~/Library/LaunchAgents/dev.knowledgegraph.*.plist`에 적어 둔다. 폴더를 옮기거나 JDK를 바꾸면 `install`을 다시 실행한다. 토큰은 적지 않는다.
+- 등록할 때의 `PATH`와 `JAVA_HOME`을 `~/Library/LaunchAgents/dev.knowledgegraph.*.plist`에 적어 둔다. 폴더를 옮기거나 JDK, Node.js, `codex`의 위치를 바꾸면 `install`을 다시 실행한다. 토큰은 적지 않는다.
 - 오류로 멈추면 자동으로 다시 켠다. 바로 또 멈추면 5분 간격으로 시도한다.
 
 ## 테스트

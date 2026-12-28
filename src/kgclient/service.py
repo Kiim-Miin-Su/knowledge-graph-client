@@ -12,7 +12,8 @@ from pathlib import Path
 
 SERVER = "dev.knowledgegraph.server"
 PULL = "dev.knowledgegraph.pull"
-NAMES = {SERVER: "서버", PULL: "메모 받기"}
+CHAT = "dev.knowledgegraph.chat"
+NAMES = {SERVER: "서버", PULL: "메모 받기", CHAT: "대화 정리"}
 _SERVER_PORT = 8080
 _STOP_SECONDS = 120
 # 로그인할 때는 터미널 설정을 읽지 않으므로 docker와 java를 찾는 데 필요한 값을 적어 둔다. 비밀값은 넣지 않는다.
@@ -46,12 +47,15 @@ def log_file(label: str) -> Path:
 def installed() -> list[str]:
     """켜는 순서. 끌 때는 거꾸로 한다."""
     _require_macos()
-    return [label for label in (SERVER, PULL) if _file(label).exists()]
+    return [label for label in NAMES if _file(label).exists()]
 
 
-def install(vault: Path, state: Path, server_folder: Path | None) -> None:
+def install(vault: Path, state: Path, server_folder: Path | None, chat: bool = False) -> None:
     _require_macos()
-    commands = {PULL: [sys.executable, "-m", "kgclient", "--vault", str(vault), "--state", str(state), "pull", "--watch", "30"]}
+    kg = [sys.executable, "-m", "kgclient", "--vault", str(vault), "--state", str(state)]
+    commands = {PULL: [*kg, "pull", "--watch", "30"]}
+    if chat:
+        commands[CHAT] = [*kg, "chat", "write", "--watch", "600"]
     if server_folder:
         script = server_folder.expanduser().resolve() / "run-local.sh"
         if not os.access(script, os.X_OK):

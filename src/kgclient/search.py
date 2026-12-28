@@ -13,6 +13,7 @@ _STARTS = 10
 _NEIGHBORS = 200
 _PASSAGES = 2
 _RRF = 60
+_MIN_TITLE = 0.7  # 제목의 조각이 이만큼 글에 나와야 그 노트를 말한 것으로 본다
 _MIN_COVERAGE = 0.1  # 긴 질문에서 흔한 글자 한 조각만 겹친 노트는 뺀다
 
 
@@ -58,6 +59,23 @@ def search(index: Index, query: str, limit: int, external: bool = False, exact: 
         connection = [] if path in chunks else via[path]
         hits.append(Hit(path, note_id, title, bool(reviewed), _passages(index, path, chunks.get(path), wanted), connection))
     return hits
+
+
+def named_in(index: Index, text: str, external: bool = False) -> list[Hit]:
+    """글에 제목이나 별칭이 나온 노트. 묻지 않은 노트를 보여 주게 되므로 낱말 몇 개만 겹친 노트는 뺀다."""
+    index.refresh()
+    present = set(tokens(text))
+    scores = {}
+    for path, title, aliases in index.db.execute("SELECT path, title, aliases FROM note WHERE ? OR external", (not external,)):
+        names = [_coverage(_unique(tokens(name)), " ".join(present)) for name in [title, *aliases.split("\n")]]
+        if names[0] >= _MIN_TITLE or 1.0 in names:
+            scores[path] = max(names)
+    wanted = _query_tokens(text)
+    found = []
+    for path in sorted(scores, key=lambda path: (-scores[path], path)):
+        note_id, title, reviewed = index.db.execute("SELECT id, title, reviewed FROM note WHERE path = ?", (path,)).fetchone()
+        found.append(Hit(path, note_id, title, bool(reviewed), _passages(index, path, None, wanted)))
+    return found
 
 
 def excerpt(text: str, query: str, width: int) -> str:
