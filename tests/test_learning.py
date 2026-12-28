@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 import pytest
 from conftest import note_text
 
-from kgclient import coach, learning
+from kgclient import chat, coach, learning
 from kgclient.chat_writer import SummaryError
 from kgclient.cli import main
 from kgclient.pull import State
@@ -251,7 +251,71 @@ def test_status_follows_what_i_wrote(concepts, note, vault, first, second, expec
     assert [c.status for c in coach.history(Vault(vault))] == expected
 
 
-@pytest.mark.parametrize("days, mine, picks", [(6, "", 0), (7, "", 1), (30, "- 2026-01-02 진행: 하는 중", 0), (30, "- 2026-01-02 끝냄: 결과", 1)])
+@pytest.fixture
+def changed(note):
+    """저장한 지 오래돼 AI와 같이 볼 수 있는 노트."""
+    path = note("m1", ago(1), title="메모")
+    os.utime(path, (path.stat().st_mtime - 3600,) * 2)
+
+
+@pytest.fixture
+def say(store, monkeypatch):
+    """며칠 뒤의 첫 대화. 한 도구가 물으면 다른 도구는 묻지 않아야 한다."""
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
+
+    def send(days=0, tool="claude"):
+        class Later(date):
+            @classmethod
+            def today(cls):
+                return TODAY + timedelta(days)
+
+        monkeypatch.setattr(chat, "date", Later)
+        event = {"session_id": f"{tool}{days}", "cwd": "/work", "hook_event_name": "UserPromptSubmit", "prompt": "커밋해줘"}
+        return chat.receive(store, tool, event) or ""
+
+    return send
+
+
+def test_asks_about_the_coaching_once_a_week_across_both_tools(concepts, note, changed, say):
+    written(note, "k1", ago(6))
+    assert "코칭" not in say(0)  # 바뀐 노트만 묻는다
+    first = say(1, "codex")
+    assert "'코칭 k1' 코칭(시작 전" in first and "record_coaching(note_id k1)" in first
+    assert "바뀐 노트" not in first  # 하루에 하나만 묻는다
+    assert say(1) == ""
+    assert "바뀐 노트" in say(2) and "코칭 k1" not in say(7)
+    assert "'코칭 k1' 코칭" in say(8)
+
+
+@pytest.mark.parametrize("mine, ai", [("- 2026-01-02 끝냄: 결과", "external"), ("", "off")])
+def test_does_not_ask_about_an_ended_or_hidden_coaching(concepts, note, say, vault, mine, ai):
+    written(note, "k1", ago(9), mine)
+    path = vault / "Local/Coaching/n-k1.md"
+    path.write_text(path.read_text().replace('ai: "external"', f'ai: "{ai}"'))
+    assert "코칭" not in say()
+
+
+def test_asking_about_the_coaching_can_be_turned_off(concepts, note, changed, say, store):
+    written(note, "k1", ago(9))
+    (store.folder / "chat.json").write_text('{"coach": false}')
+    assert "바뀐 노트" in say()
+
+
+def test_a_late_answer_goes_to_the_coaching_that_was_asked(concepts, note, store, vault):
+    written(note, "k1", ago(15))
+    written(note, "k2", ago(1), topic="멱등성")
+    coach.record(store, coach.DONE, "표로 정리했다", TODAY, "k1")
+    assert [c.status for c in coach.history(Vault(vault))] == ["DONE", "PROPOSED"]
+    with pytest.raises(coach.CoachError, match="이미 '끝냄'"):
+        coach.record(store, coach.WORKED, "더 했다", TODAY, "k1")
+    with pytest.raises(coach.CoachError, match="찾지 못했습니다"):
+        coach.record(store, coach.DONE, "결과", TODAY, "없는-노트")
+
+
+@pytest.mark.parametrize(
+    "days, mine, picks",
+    [(6, "- 2026-01-02 끝냄: 결과", 0), (7, "- 2026-01-02 끝냄: 결과", 1), (13, "", 0), (14, "", 1), (30, "- 2026-01-02 진행: 하는 중", 0)],
+)
 def test_a_new_pick_waits_a_week_and_for_the_current_one(goals, note, send, server, days, mine, picks):
     written(note, "k1", ago(days), mine, topic="멱등성")
     send()

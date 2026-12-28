@@ -7,15 +7,18 @@ from __future__ import annotations
 import json
 import os
 import re
+from contextlib import closing
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 from kgclient import review
 from kgclient.index import Index
+from kgclient.pull import State
 from kgclient.search import excerpt, named_in
 from kgclient.secrets import mask
 from kgclient.store import Store
+from kgclient.vault import Vault
 
 TOOLS = {"claude": "Claude Code", "codex": "Codex"}
 OFF = "#기록안함"
@@ -40,6 +43,7 @@ class Settings:
     exclude: tuple[str, ...] = ()
     related: bool = True
     review: bool = True  # 그날 첫 대화에서 바뀐 노트를 같이 볼지 묻는다
+    coach: bool = True  # 한 주에 한 번 지금 코칭을 끝낼지, 계속할지, 건너뛸지 묻는다
 
     @classmethod
     def load(cls, store: Store) -> Settings:
@@ -110,7 +114,7 @@ def receive(store: Store, tool: str, event: dict) -> str | None:
     if not prompt:
         return None
     append(file, "me", prompt, folder)
-    found = [_related(store, file, prompt, folder) if settings.related else None, review.question(store) if settings.review else None]
+    found = [_related(store, file, prompt, folder) if settings.related else None, _question(store, settings)]
     return "\n\n".join(filter(None, found)) or None
 
 
@@ -162,6 +166,21 @@ def _related(store: Store, file: Path, prompt: str, folder: str) -> str | None:
         lines.append(f"- {hit.title} (note_id {hit.id}{'' if hit.reviewed else ', 미검토'}): {text}")
         append(file, "note", hit.id, folder)
     return "\n".join(lines)
+
+
+def _question(store: Store, settings: Settings) -> str | None:
+    """그날 첫 대화에서 하나만 묻는다. 코칭을 물은 날에는 바뀐 노트를 묻지 않고 다음 날로 미룬다."""
+    from kgclient import coach  # coach가 쓰는 chat_note가 이 모듈을 가져다 쓰므로 여기서 가져온다
+
+    if not (settings.coach or settings.review):
+        return None
+    today = date.today()
+    with closing(State(store)) as state:
+        if not state.first_time_on(today.isoformat()):
+            return None
+        vault = Vault(store.vault)
+        found = coach.question(vault, state, today) if settings.coach else None
+        return found or (review.question(store, vault, state) if settings.review else None)
 
 
 def load(file: Path) -> dict:

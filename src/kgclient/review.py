@@ -10,7 +10,6 @@ import time
 import uuid
 from contextlib import closing
 from dataclasses import dataclass, field, replace
-from datetime import date
 from pathlib import Path
 
 from kgclient import concept, frontmatter, markdown
@@ -538,13 +537,10 @@ class _Edit:
         self._registry.register(note_id, found.structure)
 
 
-def question(store: Store) -> str | None:
-    """그날 첫 대화에서 한 번만, 바뀐 노트가 있을 때 AI가 물을 말."""
-    with closing(State(store)) as state:
-        if not state.first_time_on(date.today().isoformat()):
-            return None
-        with Registry(store) as registry:
-            found = changed(Vault(store.vault), state, registry)
+def question(store: Store, vault: Vault, state: State) -> str | None:
+    """바뀐 노트가 있을 때 AI가 물을 말."""
+    with Registry(store) as registry:
+        found = changed(vault, state, registry)
     waiting = [item for item in found.items if item.visible]
     if not waiting:
         return None

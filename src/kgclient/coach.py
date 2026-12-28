@@ -25,6 +25,7 @@ STATUS = {PROPOSED: "시작 전", STARTED: "진행 중", DONE: "끝냄", SKIPPED
 WORKED = "WORKED"
 WORDS = {WORKED: "진행", DONE: "끝냄", SKIPPED: "건너뜀"}
 _EVERY = timedelta(days=7)
+_WAIT = 2 * _EVERY  # 시작하지 않은 추천은 한 주 뒤에 물어보고, 답을 한 주 더 기다린다
 _RETRY = timedelta(hours=6)  # 고르지 못했을 때 10분마다 다시 불러 사용량을 쓰지 않게 한다
 _WHY, _STEPS, _DONE_WHEN = "고른 이유", "할 일", "끝나는 기준"
 _PROGRESS = re.compile(rf"^\s*[-*+][ \t]+(\d{{4}}-\d{{2}}-\d{{2}})[ \t]+({'|'.join(WORDS.values())})(?=[\s:]|$)")
@@ -118,6 +119,11 @@ def history(vault: Vault) -> list[Coaching]:
     return [replace(c, status=MISSED) if c in unfinished and c is not current else c for c in found]
 
 
+def open_to_ai(vault: Vault) -> Coaching | None:
+    """AI에 보여도 되는 지금 코칭."""
+    return next((c for c in history(vault) if c.is_open and is_external(c.note.doc)), None)
+
+
 def _read(vault: Vault, note: Note) -> Coaching:
     mine = chat_note.section(note.doc, "내 기록")
     log = sorted((_date(m[1]), key) for m in map(_PROGRESS.match, mine) if m for key, word in WORDS.items() if word == m[2] and _date(m[1]))
@@ -135,13 +141,28 @@ def _date(text: str) -> str:
 
 
 def due(found: list[Coaching], state: State, now: datetime) -> bool:
-    """진행 중인 것이 없고 마지막 추천에서 한 주가 지났을 때만 새로 고른다. PC가 꺼져 있던 주도 건너뛰지 않는다."""
+    """진행 중인 것이 없고 마지막 추천에서 한 주(시작하지 않았으면 두 주)가 지났을 때만 새로 고른다. PC가 꺼져 있던 주도 건너뛰지 않는다."""
     if any(c.status == STARTED for c in found):
         return False
-    if found and now.date() - date.fromisoformat(found[-1].picked_on) < _EVERY:
+    if found and now.date() - date.fromisoformat(found[-1].picked_on) < (_WAIT if found[-1].is_open else _EVERY):
         return False
     tried = state.learning("coach").get("tried_at")
     return not tried or now - datetime.fromisoformat(tried) >= _RETRY
+
+
+def question(vault: Vault, state: State, today: date) -> str | None:
+    """한 주에 한 번, 지금 코칭을 어떻게 할지 AI가 물을 말. Claude Code와 Codex 중 먼저 대화한 쪽만 묻는다."""
+    current = open_to_ai(vault)
+    if current is None or today - date.fromisoformat(max(current.picked_on, state.learning("asked").get("on", ""))) < _EVERY:
+        return None
+    state.save_learning("asked", {"on": today.isoformat()})
+    ask = f"'{current.title}' 코칭({STATUS[current.status]}, {current.picked_on}에 받음)을 어떻게 할까요? 1. 끝냈다 2. 계속한다 3. 건너뛴다"
+    return (
+        "한 주에 한 번 하는 학습 코칭 확인이다. 이 질문에 평소처럼 끝까지 답한 뒤, 답의 맨 끝에 다음 말만 그대로 한 번 덧붙인다: "
+        f'"{ask}" 사용자가 답하면 knowledge-graph의 record_coaching(note_id {current.note.id})으로 적고, '
+        "그 도구가 없으면 연결돼 있지 않다고 알린다. 사용자가 답하기 전에는 적지 않는다. "
+        "미루거나 답하지 않으면 이 대화에서 다시 묻지 않는다."
+    )
 
 
 def pick(store: Store, state: State, candidates: list[Candidate], found: list[Coaching], names: dict[str, str], now: datetime, ask: Ask | None) -> str:
@@ -242,12 +263,21 @@ def _new_note(note_id: str, chosen: Candidate, title: str, why: str, steps: list
     return data
 
 
-def record(store: Store, kind: str, text: str, today: date) -> Coaching:
-    """지금 코칭의 `내 기록` 끝에 한 줄을 더한다."""
+def record(store: Store, kind: str, text: str, today: date, note_id: str = "") -> Coaching:
+    """코칭의 `내 기록` 끝에 한 줄을 더한다. note_id가 없으면 지금 코칭이다.
+
+    AI는 물어본 코칭의 note_id를 준다. 사용자가 며칠 뒤에 답해 그사이 새 추천이 나왔어도 물어본 코칭에 적기 위해서다.
+    """
     text = " ".join(text.split())
-    current = next((c for c in history(Vault(store.vault)) if c.is_open), None)
+    found = history(Vault(store.vault))
+    if note_id:
+        current = next((c for c in found if c.note.id == note_id and is_external(c.note.doc)), None)
+        if current and current.status in (DONE, SKIPPED):
+            raise CoachError(f"이미 '{STATUS[current.status]}'으로 적은 코칭입니다")
+    else:
+        current = next((c for c in found if c.is_open), None)
     if current is None:
-        raise CoachError("지금 진행할 코칭이 없습니다")
+        raise CoachError("그 note_id의 코칭을 찾지 못했습니다" if note_id else "지금 진행할 코칭이 없습니다")
     if not text:
         raise CoachError("무엇을 했는지 한 줄로 적어 주세요")
     mine = _trimmed(current.note.doc)

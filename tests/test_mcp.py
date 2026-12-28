@@ -47,10 +47,11 @@ def test_ai_app_can_search_and_read_allowed_notes(notes, vault, tmp_path):
         ("get_local_note", {"note_id": "mine"}),
     )
     assert {tool.name for tool in tools if tool.annotations.read_only_hint} == {
-        "search_local", "get_local_note", "list_concepts", "review_notes",
+        "search_local", "get_local_note", "list_concepts", "review_notes", "get_coaching",
     }  # fmt: skip
-    # 켜지 않으면 노트를 바꾸는 도구는 하나이고, 앱이 실행 전에 묻도록 알린다
-    assert [(tool.name, tool.annotations.destructive_hint) for tool in tools if not tool.annotations.read_only_hint] == [("apply_review", True)]
+    # 켜지 않으면 노트를 바꾸는 도구는 둘이고, 속성을 바꾸거나 옮기는 것만 앱이 실행 전에 묻도록 알린다
+    changing = {tool.name: tool.annotations.destructive_hint for tool in tools if not tool.annotations.read_only_hint}
+    assert changing == {"apply_review": True, "record_coaching": False}
     assert [tool.name for tool in tools if (tool.meta or {}).get("anthropic/requiresUserInteraction") is True] == ["apply_review"]
     results = found.structured_content["results"]
     assert [result["note_id"] for result in results] == ["a"]
@@ -79,7 +80,7 @@ def test_ai_app_can_propose_only_when_allowed(notes, put, vault, tmp_path):
         ("propose_links", {"note_id": "a", "links": [link]}),
         ("propose_links", {"note_id": "hidden", "links": [link]}),
     )
-    assert [tool.name for tool in tools if not tool.annotations.read_only_hint] == ["apply_review", "propose_links"]
+    assert "propose_links" in [tool.name for tool in tools if not tool.annotations.read_only_hint]
     assert [item["id"] for item in listed.structured_content["waiting"]] == ["k1"]
     assert held.structured_content["results"][0]["action"] == "보류"
     assert hidden.is_error
@@ -111,6 +112,38 @@ def test_ai_app_applies_only_what_the_user_picked(notes, put, vault, tmp_path):
     assert [result["action"] for result in answer["results"]] == ["반영"] * 3 and answer["finished"]
     assert answer["undo"] == "kg restore 'Sync/Study/n-memo.md'"
     assert [note["note_id"] for note in rest.structured_content["notes"]] == ["mine"]
+
+
+def test_ai_app_records_only_the_answer_about_a_visible_coaching(put, vault, tmp_path):
+    def coaching(note_id, ai):
+        advice = "\n### 고른 이유\n\n이유\n\n### 할 일\n\n1. 하나\n2. 둘\n\n### 끝나는 기준\n\n기준\n"
+        text = note_text(note_id, title=f"코칭 {note_id}").replace('ai: "off"', f'ai: "{ai}"\ncreated_on: "2026-01-02"\nsource_id: "coach:claude:2026-01-02"')
+        return put(f"Local/Coaching/n-{note_id}.md", text + advice)
+
+    path = coaching("k1", "external")
+    server = build(Store(tmp_path / "state", vault.resolve()))
+    answer = {"note_id": "k1", "result": "끝냄", "text": "두 결과를\n비교했다"}
+    _, (found, wrong, done, again, after) = call(
+        server,
+        ("get_coaching", {}),
+        ("record_coaching", {**answer, "result": "완료"}),
+        ("record_coaching", answer),
+        ("record_coaching", answer),
+        ("get_coaching", {}),
+    )
+    assert found.structured_content["coaching"] == {
+        "note_id": "k1", "title": "코칭 k1", "status": "시작 전", "picked_on": "2026-01-02",
+        "why": "이유", "steps": ["하나", "둘"], "done_when": "기준", "log": [],
+    }  # fmt: skip
+    assert wrong.is_error and not done.is_error and again.is_error
+    assert path.read_text().count("끝냄: 두 결과를 비교했다\n") == 1
+    assert after.structured_content == {"coaching": None}
+
+    hidden = coaching("k2", "off")
+    before = hidden.read_text()
+    _, (found, refused) = call(server, ("get_coaching", {}), ("record_coaching", {**answer, "note_id": "k2"}))
+    assert found.structured_content == {"coaching": None} and refused.is_error
+    assert hidden.read_text() == before
 
 
 def test_real_process_speaks_only_the_protocol(notes, vault, tmp_path):
