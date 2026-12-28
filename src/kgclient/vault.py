@@ -1,4 +1,4 @@
-"""Vault 안의 노트를 모아 중복 ID, 끊어진 링크, 잘못된 관계를 찾는다. 파일은 바꾸지 않는다."""
+"""Vault 안의 노트를 모아 중복 ID, 끊어진 링크, 잘못된 관계와 분류를 찾는다. 파일은 바꾸지 않는다."""
 from __future__ import annotations
 
 import os
@@ -6,6 +6,7 @@ import re
 import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 
 from kgclient import markdown
@@ -13,8 +14,11 @@ from kgclient.rules import ERROR, WARNING, Document, Problem, read, validate
 
 ROOTS = ("Local", "Sync")
 INBOX = "Inbox"
+TEMPLATES = "templates"
+DOMAINS = f"{TEMPLATES}/domains.md"  # 대분류로 쓸 값을 한 줄에 하나씩 적은 목록
 _RELATION = re.compile(r"^\s*[-*+][ \t]+([A-Z][A-Z_]+)[ \t]+\[\[")
 _NOTE_NAME = re.compile(r"^n-(.+)\.md$")
+_ITEM = re.compile(r"^\s*[-*+][ \t]+(.+?)\s*$")
 
 # 관계: (출발 조건, 도착 조건). 각 조건은 type 또는 kind이며 None은 아직 검사하지 않는다.
 RELATIONS: dict[str, tuple[str | None, str | None]] = {
@@ -35,12 +39,21 @@ class VaultError(ValueError):
     pass
 
 
-def relation_at(doc: Document, link: markdown.Link) -> str | None:
-    """참조 구역에 `- STUDIES [[n-id|이름]]`처럼 적은 관계 이름."""
-    if not link.wiki or doc.section_at(link.line) != "참조":
+def relation_at(doc: Document, link: markdown.Link, section: str = "참조") -> str | None:
+    """한 구역에 `- STUDIES [[n-id|이름]]`처럼 적은 관계 이름."""
+    if not link.wiki or doc.section_at(link.line) != section:
         return None
     found = _RELATION.match(doc.body[link.line])
     return found[1] if found else None
+
+
+def type_problem(name: str, source: Document, target: Document) -> str | None:
+    """관계의 출발과 도착으로 쓸 수 없는 유형이면 그 이유."""
+    for label, side, expected in zip(("출발", "도착"), (source, target), RELATIONS[name]):
+        actual = (side.props.get("type"), side.props.get("kind"))
+        if expected and expected not in actual:
+            return f"{name}의 {label}은 {expected}여야 하는데 {actual[0]}/{actual[1]}입니다"
+    return None
 
 
 @dataclass
@@ -66,10 +79,19 @@ class Note:
         value = self.doc.props.get("id")
         return value if isinstance(value, str) and value else None
 
+    @property
+    def is_concept(self) -> bool:
+        return not self.doc.problems and self.id is not None and self.doc.props.get("type") == "knowledge"
+
 
 def normalize(text: str) -> str:
     """macOS는 한글 파일명을 자모로 풀어 저장할 수 있어 NFC로 맞춰 비교한다."""
     return unicodedata.normalize("NFC", text).casefold()
+
+
+def name_key(text: str) -> str:
+    """'사가 패턴'과 '사가패턴'처럼 표기만 다른 이름을 같은 이름으로 본다."""
+    return re.sub(r"[\s_-]+", "", normalize(text)) or normalize(text)
 
 
 def vault_root(folder: Path) -> Path:
@@ -150,7 +172,7 @@ class Names:
 class Vault:
     def __init__(self, root: Path):
         self.root = vault_root(root)
-        files = walk(self.root)
+        self._files = files = walk(self.root)
         self._names = Names(self.root, files)
         self.notes: list[Note] = []
         for relative in files:
@@ -168,6 +190,51 @@ class Vault:
     def named(self, name: str) -> list[str]:
         return self._names.named(name)
 
+    @property
+    def concepts(self) -> list[Note]:
+        return [note for note in self.notes if note.is_concept]
+
+    @cached_property
+    def domains(self) -> list[str] | None:
+        """사용자가 정한 대분류. 목록 파일이 없으면 None이며 검사하지 않는다."""
+        if DOMAINS not in self._files:
+            return None
+        doc = read((self.root / DOMAINS).read_bytes())
+        return [item[1] for item in map(_ITEM.match, markdown.mask_code(doc.body)) if item]
+
+    @cached_property
+    def _template_headings(self) -> dict[tuple, set[str]]:
+        """type/kind마다 템플릿의 '내 기록'에 있는 소제목. 템플릿 파일이 목록의 원본이다."""
+        found: dict[tuple, set[str]] = defaultdict(set)
+        for relative in self._files:
+            if relative.startswith(f"{TEMPLATES}/") and relative.endswith(".md") and relative != DOMAINS:
+                doc = read((self.root / relative).read_bytes())
+                kind = (doc.props.get("type"), doc.props.get("kind"))
+                if all(isinstance(part, str) for part in kind):
+                    found[kind] |= {h.text for h in _own_headings(doc)}
+        return dict(found)
+
+    def related(self, note: Note, section: str = "참조") -> list[tuple[str, Note | None]]:
+        """한 구역에 적은 (관계, 대상). 대상을 하나로 정할 수 없으면 None이다."""
+        found = []
+        for link in markdown.links(note.doc.body):
+            name = relation_at(note.doc, link, section)
+            if name:
+                found.append((name, self.target(note, link.target)))
+        return found
+
+    def target(self, note: Note, name: str) -> Note | None:
+        """노트에서 [[name]]으로 걸었을 때 가리키는 노트."""
+        files = self._names.resolve(note.relative, name, True)
+        return self._note_at.get(files[0]) if len(files) == 1 else None
+
+    def parents(self) -> dict[str, set[str]]:
+        """개념 ID마다 PART_OF로 적은 상위 개념의 ID."""
+        return {
+            note.id: {target.id for name, target in self.related(note) if name == "PART_OF" and target and target.id}
+            for note in self.concepts
+        }
+
     def check(self) -> None:
         parents: dict[str, set[str]] = defaultdict(set)
         for note in self.notes:
@@ -176,9 +243,15 @@ class Vault:
                 continue
             self._check_identity(note)
             self._check_links(note, parents)
+            if not note.is_draft:
+                self._check_vocabulary(note)
+        self._check_concept_names()
         for note in self.notes:
-            if note.id and _reaches(parents, note.id, note.id):
+            if note.id and reaches(parents, note.id, note.id):
                 note.problems.append(Problem("CYCLE", "PART_OF 관계가 자기 자신으로 돌아옵니다"))
+            if note.id and len(parents.get(note.id, ())) > 1:
+                message = "상위 개념(PART_OF)은 하나만 둡니다. 다른 묶음과의 관련은 RELATED_TO로 적습니다"
+                note.problems.append(Problem("PARENTS", message, level=WARNING))
 
     def _check_identity(self, note: Note) -> None:
         if not note.id:
@@ -191,6 +264,35 @@ class Vault:
             note.problems.append(Problem("FILE_NAME", f"파일명은 n-{note.id}.md여야 합니다"))
         elif not name and not note.in_inbox:
             note.problems.append(Problem("FILE_NAME", f"정식 노트의 파일명은 n-{note.id}.md를 권장합니다", level=WARNING))
+
+    def _check_vocabulary(self, note: Note) -> None:
+        """소제목과 대분류가 사용자가 정한 목록에 있는지 본다. 글을 쓰는 일은 막지 않으므로 주의로만 알린다."""
+        allowed = self._template_headings.get((note.doc.props.get("type"), note.doc.props.get("kind")))
+        for heading in _own_headings(note.doc) if allowed else ():
+            if heading.text not in allowed:
+                message = f"템플릿에 없는 소제목입니다: {heading.text}"
+                note.problems.append(Problem("HEADING", message, note.doc.body_line + heading.line, WARNING))
+        for domain in note.doc.texts("domains") if self.domains is not None else ():
+            if domain not in self.domains:
+                message = f"목록에 없는 대분류입니다: {domain}. {DOMAINS}에 있는 값: {', '.join(self.domains)}"
+                note.problems.append(Problem("DOMAIN", message, level=WARNING))
+
+    def _check_concept_names(self) -> None:
+        titles: dict[str, list[Note]] = defaultdict(list)
+        names: dict[str, list[Note]] = defaultdict(list)
+        for note in self.concepts:
+            titles[name_key(note.doc.title)].append(note)
+            for key in {name_key(name) for name in (note.doc.title, *note.doc.texts("aliases"))}:
+                names[key].append(note)
+        for key, same in names.items():
+            for note in same if len(same) > 1 else ():
+                others = ", ".join(other.relative for other in same if other is not note)
+                if name_key(note.doc.title) == key and len(titles[key]) > 1:
+                    message = f"제목이 같은 개념이 있습니다: {others}. 뜻이 다르면 제목에 맥락을 덧붙입니다"
+                    note.problems.append(Problem("CONCEPT_NAME", message))
+                else:
+                    message = f"제목이나 별칭이 다른 개념과 겹칩니다: {others}"
+                    note.problems.append(Problem("CONCEPT_NAME", message, level=WARNING))
 
     def _check_links(self, note: Note, parents: dict[str, set[str]]) -> None:
         for link in markdown.links(note.doc.body):
@@ -223,18 +325,20 @@ class Vault:
         if target is note:
             note.problems.append(Problem("RELATION", f"{name}이(가) 자기 자신을 가리킵니다", line))
             return
-        for label, side, expected in zip(("출발", "도착"), (note, target), RELATIONS[name]):
-            actual = (side.doc.props.get("type"), side.doc.props.get("kind"))
-            if expected and expected not in actual:
-                note.problems.append(
-                    Problem("RELATION", f"{name}의 {label}은 {expected}여야 하는데 {actual[0]}/{actual[1]}입니다", line)
-                )
-                return
+        wrong_type = type_problem(name, note.doc, target.doc)
+        if wrong_type:
+            note.problems.append(Problem("RELATION", wrong_type, line))
+            return
         if name == "PART_OF" and note.id and target.id:
             parents[note.id].add(target.id)
 
 
-def _reaches(parents: dict[str, set[str]], start: str, goal: str) -> bool:
+def _own_headings(doc: Document) -> list[markdown.Heading]:
+    """'내 기록'의 ### 소제목. 원문은 받은 글 그대로이므로 보지 않는다."""
+    return [h for h in doc.headings if h.level == 3 and doc.section_at(h.line) == "내 기록"]
+
+
+def reaches(parents: dict[str, set[str]], start: str, goal: str) -> bool:
     seen: set[str] = set()
     stack = list(parents.get(start, ()))
     while stack:

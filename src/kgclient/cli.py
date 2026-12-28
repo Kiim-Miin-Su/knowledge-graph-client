@@ -8,13 +8,16 @@ import sqlite3
 import sys
 import time
 import uuid
+from contextlib import nullcontext
 from pathlib import Path
 
-from kgclient import chat, chat_files, chat_writer, service
+from kgclient import chat, chat_files, chat_writer, concept, propose, service
+from kgclient.concept import ConceptError, Registry
 from kgclient.index import Index
 from kgclient.intake import convert
+from kgclient.propose import ProposeError
 from kgclient.pull import Hold, State, apply, exclusive, pull
-from kgclient.rules import ERROR, Problem
+from kgclient.rules import ERROR, WARNING, Problem
 from kgclient.server import Server, ServerError, keychain_token
 from kgclient.search import excerpt, search
 from kgclient.service import ServiceError
@@ -38,13 +41,17 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         root = vault_root(Path(args.vault))
-        if args.command == "check":
-            return check(Vault(root))
         store = Store(Path(args.state), root)
+        if args.command == "check":
+            return check(Vault(root), store, args.json)
         if args.command == "search":
             return find(store, " ".join(args.query), args.limit, args.ai, args.exact)
         if args.command == "mcp":
-            return serve(store)
+            return serve(store, args.propose)
+        if args.command == "concept":
+            return concepts(store, args)
+        if args.command == "propose":
+            return propose_links(store)
         if args.command == "intake":
             return intake(Vault(root), store, args.apply)
         if args.command == "restore":
@@ -59,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
         return held(store, args.take, args.drop)
     except KeyboardInterrupt:
         return 0
-    except (VaultError, StoreError, ServerError, ServiceError, Hold, SourceError, OSError, sqlite3.Error) as error:
+    except (VaultError, StoreError, ServerError, ServiceError, Hold, SourceError, ConceptError, ProposeError, OSError, sqlite3.Error) as error:
         print(f"중단: {error}", file=sys.stderr)
         return 2
 
@@ -73,7 +80,8 @@ def _parser() -> argparse.ArgumentParser:
         help="원본 백업을 둘 Vault 밖의 폴더 (기본값: KG_STATE 또는 ~/.knowledge-graph-client)",
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("check", help="Local과 Sync의 노트를 검사한다. 파일은 바꾸지 않는다")
+    command = commands.add_parser("check", help="Local과 Sync의 노트를 검사한다. 파일은 바꾸지 않는다")
+    command.add_argument("--json", action="store_true", help="프로그램이 읽을 수 있게 출력한다")
     command = commands.add_parser("intake", help="수집함 메모를 노트로 정리한다. 기본은 미리보기다")
     command.add_argument("--apply", action="store_true", help="원본을 백업하고 실제로 저장한다")
     command = commands.add_parser("restore", help="정리하기 전 내용으로 되돌린다")
@@ -83,7 +91,23 @@ def _parser() -> argparse.ArgumentParser:
     command.add_argument("--limit", type=int, default=10, help="보여줄 노트 수 (기본값: 10)")
     command.add_argument("--exact", action="store_true", help="적은 그대로 이어진 글자만 찾는다")
     command.add_argument("--ai", action="store_true", help="AI 앱에 보이는 노트에서만 찾는다")
-    commands.add_parser("mcp", help="AI 앱이 노트를 검색하도록 연결한다. AI 앱이 직접 실행한다")
+    command = commands.add_parser("mcp", help="AI 앱이 노트를 검색하도록 연결한다. AI 앱이 직접 실행한다")
+    command.add_argument("--propose", action="store_true", help="AI 앱이 연결과 새 개념 후보를 노트에 적을 수 있게 한다")
+    command = commands.add_parser("concept", help="분류에 쓸 개념을 보고 등록한다")
+    actions = command.add_subparsers(dest="action", required=True)
+    action = actions.add_parser("list", help="개념의 이름, 대분류, 상위 개념과 등록 상태를 보여준다")
+    action.add_argument("--ai", action="store_true", help="AI에 보이는 개념만 보여준다")
+    action.add_argument("--json", action="store_true", help="프로그램이 읽을 수 있게 출력한다")
+    action = actions.add_parser("add", help="새 개념을 만들어 등록한다. 기본은 미리보기다")
+    action.add_argument("name", metavar="이름")
+    action.add_argument("--alias", action="append", default=[], metavar="별칭", help="여러 번 적을 수 있다")
+    action.add_argument("--domain", action="append", default=[], metavar="대분류", help="생략하면 상위 개념을 따른다")
+    action.add_argument("--part-of", metavar="상위개념", help="상위 개념의 이름이나 ID")
+    action.add_argument("--apply", action="store_true", help="실제로 만들고 등록한다")
+    action = actions.add_parser("register", help="직접 만들거나 구조를 고친 개념을 검사해 등록한다. 기본은 미리보기다")
+    action.add_argument("names", nargs="*", metavar="개념", help="이름이나 ID. 생략하면 등록하지 않은 개념 모두")
+    action.add_argument("--apply", action="store_true", help="실제로 등록한다")
+    commands.add_parser("propose", help="AI가 고른 연결을 검사해 노트에 적는다. 제안은 표준 입력의 JSON으로 받는다")
     command = commands.add_parser("pull", help="서버가 수집한 메모를 Sync/Inbox에 받는다")
     command.add_argument("--server", default=os.environ.get("KG_SERVER", "http://127.0.0.1:8080"), help="서버 주소")
     command.add_argument("--watch", type=int, metavar="초", help="멈출 때까지 이 간격으로 되풀이한다")
@@ -111,9 +135,23 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def check(vault: Vault) -> int:
+def check(vault: Vault, store: Store, as_json: bool) -> int:
     vault.check()
+    with Registry(store) as registry:
+        for found in concept.concepts(vault, registry):
+            if found.status != concept.REGISTERED:
+                message = f"{found.status} 개념이라 분류와 AI의 선택에 쓰지 않습니다. 맞으면 kg concept register {found.id}"
+                found.note.problems.append(Problem("UNREGISTERED", message, level=WARNING))
     drafts = [note for note in vault.notes if note.is_draft]
+    if as_json:
+        problems = [
+            {"path": note.relative, "note_id": note.id, "line": p.line, "level": p.level, "code": p.code, "message": p.message}
+            for note in vault.notes
+            for p in note.problems
+        ]
+        report = {"notes": len(vault.notes), "drafts": [note.relative for note in drafts], "problems": problems}
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 1 if any(problem["level"] == ERROR for problem in problems) else 0
     errors = warnings = 0
     for note in vault.notes:
         _print_problems(note.relative, note.problems)
@@ -184,13 +222,57 @@ def find(store: Store, query: str, limit: int, ai: bool, exact: bool) -> int:
     return 0
 
 
-def serve(store: Store) -> int:
+def concepts(store: Store, args: argparse.Namespace) -> int:
+    if args.action == "list":
+        with Registry(store) as registry:
+            found = concept.describe(concept.concepts(Vault(store.vault), registry, external=args.ai))
+        if args.json:
+            print(json.dumps(found, ensure_ascii=False, indent=2))
+            return 0
+        titles = {item["id"]: item["title"] for item in found}
+        for item in found:
+            names = f" ({', '.join(item['aliases'])})" if item["aliases"] else ""
+            above = f" · 상위 {titles[item['parent']]}" if item["parent"] else ""
+            print(f"{item['status']} {item['title']}{names} · {', '.join(item['domains']) or '대분류 없음'}{above} · {item['id']}")
+        print(f"개념 {len(found)}개")
+        return 0
+    failed = False
+    with exclusive(store) if args.apply else nullcontext(), Registry(store, write=args.apply) as registry:
+        if args.action == "add":
+            note_id, made = concept.add(store, registry, args.name, args.alias, args.domain, args.part_of, args.apply)
+            above = f" · 상위 {args.part_of}" if args.part_of else ""
+            print(f"{'등록함' if args.apply else '등록 예정'} {made.title} · {', '.join(made.domains) or '대분류 없음'}{above}")
+            if args.apply:
+                print(f"{concept.FOLDER}/n-{note_id}.md")
+        else:
+            for found, reasons in concept.register(store, registry, args.names, args.apply):
+                failed |= bool(reasons)
+                action = "보류" if reasons else "등록함" if args.apply else "등록 예정"
+                print("\n  ".join([f"{action} {found.structure.title} ({found.id})", *reasons]))
+    if not args.apply:
+        print("아직 저장하지 않았습니다. 사용자가 확인한 뒤 --apply를 붙여 다시 실행하세요")
+    return 1 if failed else 0
+
+
+def propose_links(store: Store) -> int:
+    try:
+        value = json.load(sys.stdin)
+    except ValueError as error:
+        raise ProposeError("표준 입력에 JSON이 필요합니다") from error
+    with exclusive(store), Registry(store, write=True) as registry:
+        results = propose.propose(store, registry, *propose.parse(value))
+    for result in results:
+        print(f"{result.action} {result.item}" + (f": {result.detail}" if result.detail else ""))
+    return 1 if any(result.action == propose.HELD for result in results) else 0
+
+
+def serve(store: Store, propose: bool) -> int:
     try:
         from kgclient.mcp_server import build
     except ModuleNotFoundError:
         print("AI 앱 연결에는 Python 3.11 이상과 추가 설치가 필요합니다: pip install -e '.[mcp]'", file=sys.stderr)
         return 2
-    build(store).run(transport="stdio")
+    build(store, propose).run(transport="stdio")
     return 0
 
 

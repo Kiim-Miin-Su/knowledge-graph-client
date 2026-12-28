@@ -6,10 +6,12 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 
 
-def note_text(note_id, *, title="제목", type_="record", kind="study", aliases="[]", source="", mine="", references=""):
+def note_text(
+    note_id, *, title="제목", type_="record", kind="study", aliases="[]", source="", mine="", references="", ai="off"
+):
     return (
         f'---\nschema_version: 1\nid: "{note_id}"\ntype: {type_}\nkind: {kind}\ndomains: [Dev]\ncontext_ids: []\n'
-        f'aliases: {aliases}\nai: "off"\npublication_candidate: false\n---\n'
+        f'aliases: {aliases}\nai: "{ai}"\npublication_candidate: false\n---\n'
         f"# {title}\n\n## 원문\n{source}\n\n## 내 기록\n{mine}\n\n## 참조\n{references}\n\n## AI 제안\n"
     )
 

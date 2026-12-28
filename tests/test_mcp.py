@@ -10,6 +10,7 @@ pytest.importorskip("mcp", reason="AI 앱 연결은 선택 설치다")
 import anyio  # noqa: E402
 from mcp import Client, StdioServerParameters  # noqa: E402
 
+from kgclient.cli import main  # noqa: E402
 from kgclient.mcp_server import build  # noqa: E402
 from kgclient.store import Store  # noqa: E402
 
@@ -44,7 +45,7 @@ def test_ai_app_can_search_and_read_allowed_notes(notes, vault, tmp_path):
         ("get_local_note", {"note_id": "a"}),
         ("get_local_note", {"note_id": "mine"}),
     )
-    assert {tool.name for tool in tools} == {"search_local", "get_local_note"}
+    assert {tool.name for tool in tools} == {"search_local", "get_local_note", "list_concepts"}  # 켜지 않으면 쓰기 도구가 없다
     assert all(tool.annotations.read_only_hint for tool in tools)
     results = found.structured_content["results"]
     assert [result["note_id"] for result in results] == ["a"]
@@ -59,6 +60,30 @@ def test_hidden_and_missing_notes_look_the_same(notes, vault, tmp_path):
     _, answers = call(server, *(("get_local_note", {"note_id": note_id}) for note_id in ids))
     assert all(answer.is_error for answer in answers)
     assert len({answer.content[0].text for answer in answers}) == 1
+
+
+def test_ai_app_can_propose_only_when_allowed(notes, put, vault, tmp_path):
+    put("Sync/n-k1.md", note_text("k1", title="보상 트랜잭션", type_="knowledge", kind="concept", ai="external"))
+    put("Sync/n-k2.md", note_text("k2", title="숨긴 개념", type_="knowledge", kind="concept"))
+    state = tmp_path / "state"
+    server = build(Store(state, vault.resolve()), propose=True)
+    link = {"relation": "APPLIES", "target_id": "k1", "evidence": "READY에서만"}
+    tools, (listed, held, hidden) = call(
+        server,
+        ("list_concepts", {}),
+        ("propose_links", {"note_id": "a", "links": [link]}),
+        ("propose_links", {"note_id": "hidden", "links": [link]}),
+    )
+    assert [tool.name for tool in tools if not tool.annotations.read_only_hint] == ["propose_links"]
+    assert [item["id"] for item in listed.structured_content["waiting"]] == ["k1"]
+    assert held.structured_content["results"][0]["action"] == "보류"
+    assert hidden.is_error
+
+    main(["--vault", str(vault), "--state", str(state), "concept", "register", "k1", "--apply"])
+    _, (listed, done) = call(server, ("list_concepts", {}), ("propose_links", {"note_id": "a", "links": [link]}))
+    assert [item["id"] for item in listed.structured_content["concepts"]] == ["k1"]
+    assert done.structured_content["results"][0]["action"] == "제안"
+    assert "- APPLIES [[n-k1|보상 트랜잭션]]" in (vault / "Sync/Study/n-a.md").read_text(encoding="utf-8")
 
 
 def test_real_process_speaks_only_the_protocol(notes, vault, tmp_path):

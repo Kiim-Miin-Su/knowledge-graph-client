@@ -1,4 +1,4 @@
-"""AI 앱이 이 Mac에서 직접 실행하는 검색 도구. 읽기만 하며, 허용한 노트만 보여 준다."""
+"""AI 앱이 이 Mac에서 직접 실행하는 도구. 허용한 노트만 보여 주고, 켰을 때만 제안을 적는다."""
 from __future__ import annotations
 
 from typing import Annotated, Any
@@ -6,11 +6,15 @@ from typing import Annotated, Any
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
-from pydantic import Field
+from pydantic import BaseModel, Field
 
+from kgclient import propose as proposals
+from kgclient.concept import REGISTERED, Registry, concepts, describe
 from kgclient.index import Index
+from kgclient.pull import exclusive
 from kgclient.search import excerpt, search
-from kgclient.store import Store
+from kgclient.store import Store, StoreError
+from kgclient.vault import Vault
 
 _PASSAGE = 700
 _NOTE = 40_000
@@ -21,10 +25,27 @@ _INSTRUCTIONS = (
     "reviewed가 false인 노트는 사용자가 아직 검토하지 않은 것이고, 'AI 제안' 구역은 사용자의 판단이 아니다. "
     "찾지 못했으면 없다고 말하고 지어내지 않는다."
 )
+_PROPOSE = (
+    " 사용자가 노트 정리나 연결을 부탁하면 list_concepts에서 먼저 고르고, 맞는 개념이 없을 때만 새 개념을 후보로 낸다. "
+    "제안은 사용자의 채택을 뜻하지 않는다. 보류된 제안은 이유를 읽고 고치거나 그만둔다."
+)
+_WRITES = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 
 
-def build(store: Store) -> MCPServer:
-    server = MCPServer("knowledge-graph", instructions=_INSTRUCTIONS)
+class LinkProposal(BaseModel):
+    relation: str = Field(description="STUDIES, APPLIES, RELATED_TO, PART_OF 등 관계 사전의 이름")
+    target_id: str = Field(description="list_concepts나 search_local이 돌려준 ID")
+    evidence: str = Field(default="", description="노트의 원문이나 내 기록에 그대로 있는 짧은 문구. PART_OF에만 생략할 수 있다")
+
+
+class ConceptProposal(BaseModel):
+    name: str = Field(description="새 개념의 이름")
+    evidence: str = Field(description="노트의 원문이나 내 기록에 그대로 있는 짧은 문구")
+    similar_to: str = Field(default="", description="가장 비슷한 기존 개념의 ID")
+
+
+def build(store: Store, propose: bool = False) -> MCPServer:
+    server = MCPServer("knowledge-graph", instructions=_INSTRUCTIONS + (_PROPOSE if propose else ""))
 
     @server.tool(annotations=_READ_ONLY)
     def search_local(
@@ -71,5 +92,38 @@ def build(store: Store) -> MCPServer:
             "markdown": text[:_NOTE],
             "truncated": len(text) > _NOTE,
         }
+
+    @server.tool(annotations=_READ_ONLY)
+    def list_concepts() -> dict[str, Any]:
+        """사용자가 등록한 개념과 분류를 본다. waiting은 등록하지 않은 개념이니, 등록할지 사용자에게 묻는다."""
+        with Registry(store) as registry:
+            found = describe(concepts(Vault(store.vault), registry, external=True))
+        return {
+            "concepts": [item for item in found if item["status"] == REGISTERED],
+            "waiting": [item for item in found if item["status"] != REGISTERED],
+        }
+
+    if not propose:
+        return server
+
+    @server.tool(annotations=_WRITES)
+    def propose_links(
+        note_id: Annotated[str, Field(description="연결을 적을 노트의 note_id", min_length=1, max_length=200)],
+        links: list[LinkProposal] = [],  # noqa: B006
+        new_concepts: list[ConceptProposal] = [],  # noqa: B006
+    ) -> dict[str, Any]:
+        """노트의 'AI 제안' 구역에 연결과 새 개념 후보를 적는다. 원문과 내 기록은 바꾸지 않는다."""
+        try:
+            with exclusive(store), Registry(store, write=True) as registry:
+                results = proposals.propose(
+                    store,
+                    registry,
+                    note_id,
+                    [proposals.Link(**item.model_dump()) for item in links],
+                    [proposals.NewConcept(**item.model_dump()) for item in new_concepts],
+                )
+        except (proposals.ProposeError, StoreError) as error:
+            raise ToolError(str(error)) from error
+        return {"results": [vars(result) for result in results]}
 
     return server

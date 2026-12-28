@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 from kgclient import markdown
 from kgclient.intake import suggest_title
@@ -9,17 +10,56 @@ from kgclient.rules import SECTIONS, Document, check_structure, read, validate
 from kgclient.server import Incoming
 from kgclient.store import digest
 
+# Notion 수집함 템플릿의 소제목. 템플릿을 고치면 여기도 고친다. 이름이 다르면 빼지 않을 뿐 내용은 잃지 않는다.
+TEMPLATE_HEADINGS = frozenset({
+    "무엇인가", "왜 남기나", "직접 확인한 것은", "다음에 볼 것은",
+    "무엇이 궁금한가", "지금 짐작하는 답은", "알아낸 답은", "아직 남은 것은",
+    "내 말로 설명하면", "왜 나왔나", "직접 해 본 것은", "아직 모르겠는 것은",
+    "무슨 일이 있었나", "왜 그랬나", "어떻게 풀었고 무엇으로 확인했나", "다시 안 생기게 하려면",
+    "무엇을 정해야 했나", "무엇을 골랐고 왜 그랬나", "대신 할 수 있었던 것은", "감수한 점은", "언제 다시 볼까",
+    "무엇을 기억하고 싶나", "나는 어떻게 생각하나", "어디에 써 볼까",
+})  # fmt: skip
+# Notion의 기록 유형과 노트의 kind. 고르지 않았거나 모르는 유형은 capture로 둔다.
+KIND_OF = {
+    "학습": "study",
+    "설계 결정": "decision",
+    "질문": "question",
+    "문제 해결": "troubleshooting",
+    "참고 자료": "reference",
+}
+_URL_ONLY = re.compile(r"^https?://\S+$")
+
 
 class SourceError(ValueError):
     pass
 
 
-def render(item: Incoming) -> list[str]:
+def _lines(item: Incoming) -> list[str]:
+    """Notion이 빈 문단에 넣는 표시를 지운 원문."""
     lines = markdown.split_lines(item.text)
-    code, unclosed = markdown.fenced_lines(lines)
-    if unclosed:
+    code, _ = markdown.fenced_lines(lines)
+    return ["" if i not in code and line.strip() == "<p />" else line for i, line in enumerate(lines)]
+
+
+def _drop_empty_headings(lines: list[str]) -> list[str]:
+    """답을 적지 않은 템플릿 소제목만 뺀다. 직접 쓴 소제목은 비어 있어도 남긴다."""
+    found = markdown.headings(lines)
+    result = list(lines)
+    for here, following in reversed(list(zip(found, [*found[1:], None]))):
+        if here.text not in TEMPLATE_HEADINGS or (following and following.level > here.level):
+            continue
+        answer = [line.strip() for line in lines[here.line + 1 : following.line if following else None] if line.strip()]
+        # 서버가 출처 링크를 본문 끝에 붙이므로 마지막 칸은 비어 있어도 주소가 따라온다.
+        if not answer or (following is None and len(answer) == 1 and _URL_ONLY.match(answer[0])):
+            del result[here.line]
+    return result
+
+
+def render(item: Incoming) -> list[str]:
+    lines = _lines(item)
+    if markdown.fenced_lines(lines)[1]:
         raise SourceError("받은 원문에 닫히지 않은 코드 블록이 있습니다")
-    lines = ["" if i not in code and line.strip() == "<p />" else line for i, line in enumerate(lines)]
+    lines = _drop_empty_headings(lines)
     while lines and not lines[0].strip():
         lines.pop(0)
     while lines and not lines[-1].strip():
@@ -32,7 +72,12 @@ def render(item: Incoming) -> list[str]:
 
 def title_of(item: Incoming) -> str:
     title = " ".join(item.title.replace("{{", "").replace("}}", "").split())
-    title = title or suggest_title(markdown.split_lines(item.text))
+    if not title:
+        lines = _lines(item)
+        for heading in markdown.headings(lines):
+            if heading.text in TEMPLATE_HEADINGS:
+                lines[heading.line] = ""  # 질문이 아니라 답을 제목으로 쓴다
+        title = suggest_title(lines)
     return markdown.headings([f"# {title}"])[0].text or suggest_title([])
 
 
@@ -43,7 +88,7 @@ def new_note(item: Incoming) -> bytes:
         "schema_version: 1",
         f'id: "{item.note_id}"',
         "type: record",
-        "kind: capture",
+        f"kind: {KIND_OF.get(item.record_type, 'capture')}",
         f"domains: {json.dumps(list(item.domains), ensure_ascii=False)}",
         "context_ids: []",
         "aliases: []",

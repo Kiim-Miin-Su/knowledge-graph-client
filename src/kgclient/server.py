@@ -33,6 +33,7 @@ class Incoming:
     title: str
     text: str
     domains: tuple[str, ...]
+    record_type: str = ""  # Notion의 기록 유형. 예전 서버는 보내지 않는다
 
     @classmethod
     def parse(cls, value: dict) -> Incoming:
@@ -40,11 +41,11 @@ class Incoming:
         try:
             item = cls(
                 value["noteId"], value["revision"], value["sourceId"], value["sourceUrl"],
-                value["title"], value["text"], tuple(value["domains"]),
+                value["title"], value["text"], tuple(value["domains"]), value.get("recordType", ""),
             )  # fmt: skip
         except (KeyError, TypeError) as error:
             raise ServerError(f"서버 응답에 필요한 값이 없습니다: {error}") from error
-        texts = (item.note_id, item.source_id, item.source_url, item.title, item.text, *item.domains)
+        texts = (item.note_id, item.source_id, item.source_url, item.title, item.text, item.record_type, *item.domains)
         if not all(isinstance(text, str) for text in texts) or type(item.revision) is not int or not ID.match(item.note_id):
             raise ServerError("서버 응답의 형식이 잘못됐습니다")
         return item

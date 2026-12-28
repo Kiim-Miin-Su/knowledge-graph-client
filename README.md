@@ -18,11 +18,15 @@ export KG_VAULT="$HOME/내-vault"       # Local 또는 Sync 폴더가 들어 있
 
 | 명령 | 하는 일 |
 |---|---|
-| `.venv/bin/kg check` | `Local/`과 `Sync/`의 노트를 검사한다. 파일을 바꾸지 않는다. |
+| `.venv/bin/kg check` | `Local/`과 `Sync/`의 노트를 검사한다. 파일을 바꾸지 않는다. `--json`은 프로그램이 읽는 형태로 보여준다. |
 | `.venv/bin/kg intake` | 수집함(`Local/Inbox/`, `Sync/Inbox/`) 메모가 어떻게 바뀔지 보여준다. 저장하지 않는다. |
 | `.venv/bin/kg intake --apply` | 원본을 백업하고 저장한다. 파일 위치와 이름은 그대로 둔다. |
 | `.venv/bin/kg restore Local/Inbox/메모.md` | 정리하기 전 내용으로 되돌린다. |
 | `.venv/bin/kg search 결제 취소` | 내 노트를 찾는다. `--exact`는 적은 그대로만, `--ai`는 AI 앱에 보이는 노트에서만 찾는다. |
+| `.venv/bin/kg concept list` | 개념의 이름, 별칭, 대분류, 상위 개념과 등록 상태를 보여준다. |
+| `.venv/bin/kg concept add Outbox --part-of MSA` | 새 개념이 규칙에 맞는지 보여준다. `--apply`를 붙이면 만들고 등록한다. |
+| `.venv/bin/kg concept register` | 직접 만들거나 고친 개념을 검사한다. `--apply`를 붙이면 등록한다. |
+| `.venv/bin/kg propose` | AI가 고른 연결을 검사해 노트에 적는다. |
 | `.venv/bin/kg pull` | 서버가 모은 폰 메모를 `Sync/Inbox/`에 받는다. `--watch 30`을 붙이면 30초마다 되풀이한다. |
 | `.venv/bin/kg chat status` | AI 대화 중 정리를 기다리는 것과 정리한 결과를 보여준다. |
 | `.venv/bin/kg held` | 자동으로 반영하지 않은 변경과 이유를 보여준다. `--take ID`는 받은 원문을 쓰고 `--drop ID`는 버린다. |
@@ -33,9 +37,23 @@ export KG_VAULT="$HOME/내-vault"       # Local 또는 Sync 폴더가 들어 있
 
 - 맨 위 YAML 속성: `schema_version`, `id`, `type`, `kind`, `domains`, `context_ids`, `aliases`, `ai`, `publication_candidate`
 - 제목(`#`) 하나와 `## 원문`, `## 내 기록`, `## 참조`, `## AI 제안` 네 구역
-- `type/kind`: `record/capture`, `record/study`, `record/decision`, `record/experiment`, `knowledge/concept`, `context/project`
+- `type/kind`: `record/capture`, `record/study`, `record/question`, `record/decision`, `record/experiment`, `record/troubleshooting`, `record/reference`, `knowledge/concept`, `context/project`
 
 형식 외에 중복 ID, 끊어지거나 여러 곳을 가리키는 링크, 잘못된 관계(`- STUDIES [[n-id|이름]]`)를 찾는다. 코드 안의 제목과 링크, AI 제안 구역의 링크는 세지 않는다.
+
+이름이 제각각이 되지 않게 아래도 살핀다. 제목이 같은 개념은 오류이고 나머지는 주의다.
+
+- `내 기록`의 소제목(`###`)이 Vault의 `templates/`에 없는 것
+- `domains`의 값이 `templates/domains.md`의 목록에 없는 것. 이 파일이 없으면 검사하지 않는다
+- 이름이나 별칭이 겹치는 개념, 상위 개념이 둘 이상인 개념, 등록하지 않은 개념
+
+## 분류와 개념
+
+- 대분류는 `domains`다. 쓸 수 있는 값은 내가 `templates/domains.md`에 `- Dev`처럼 한 줄씩 적는다.
+- 중분류와 소분류는 개념 노트(`knowledge/concept`)의 `- PART_OF [[n-id|상위 개념]]`이다. 상위 개념은 하나만 둔다.
+- 개념은 등록한 것만 분류와 AI의 선택에 쓴다. 제목, 별칭, 대분류, 상위 개념을 고치면 `바뀜`이 되어 다시 등록해야 한다. 설명은 자유롭게 고쳐도 된다.
+- 등록하지 않은 개념에 직접 건 링크도 검색에서는 따라간다.
+- 등록 기록은 `~/.knowledge-graph-client/concepts.sqlite`에 둔다. 지우면 모두 `미등록`이 되고, 노트는 바뀌지 않는다.
 
 ## 지키는 것
 
@@ -69,7 +87,22 @@ Python 3.11 이상에서 `.venv/bin/pip install -e '.[mcp]'`로 추가 설치한
 }
 ```
 
-**AI 앱이 찾은 노트의 내용은 그 앱의 회사로 전송된다.** 그래서 속성이 `ai: "external"`인 노트만 보인다. `Local/`과 `Sync/` 중 어디에 있는지나 `sync` 값은 보지 않는다. `ai`가 `off`나 `local`인 노트와 형식을 읽을 수 없는 노트는 보이지 않고 연결을 따라갈 때도 지나지 않는다. 폰에서 새로 받는 메모는 `external`로 만들어지며, 숨기려면 `off`로 바꾼다. AI 앱은 노트를 읽기만 한다.
+**AI 앱이 찾은 노트의 내용은 그 앱의 회사로 전송된다.** 그래서 속성이 `ai: "external"`인 노트만 보인다. `Local/`과 `Sync/` 중 어디에 있는지나 `sync` 값은 보지 않는다. `ai`가 `off`나 `local`인 노트와 형식을 읽을 수 없는 노트는 보이지 않고 연결을 따라갈 때도 지나지 않는다. 폰에서 새로 받는 메모는 `external`로 만들어지며, 숨기려면 `off`로 바꾼다. AI 앱은 노트를 읽기만 한다. 아래의 `--propose`를 켰을 때만 연결을 적을 수 있다.
+
+### AI가 연결을 제안하기
+
+MCP 설정의 `args`에서 `"mcp"` 뒤에 `"--propose"`를 더하면 AI 앱이 연결을 제안할 수 있다. 터미널을 쓰는 AI는 같은 일을 `kg concept list --ai --json`과 `kg propose`로 한다.
+
+```bash
+echo '{"note_id": "노트 ID", "links": [{"relation": "APPLIES", "target_id": "개념 ID", "evidence": "메모에 있는 구절"}],
+       "new_concepts": [{"name": "새 개념", "evidence": "메모에 있는 구절"}]}' | .venv/bin/kg propose
+```
+
+- AI는 등록한 개념의 ID와 정해진 관계 중에서 고르고, 근거로 `원문`이나 `내 기록`의 구절을 그대로 붙인다. 프로그램이 이를 검사하고, 맞지 않으면 이유를 돌려준다.
+- 대분류가 겹치는 개념과의 `RELATED_TO`만 `참조`에 `자동` 표시와 함께 바로 적는다. 나머지 관계와 새 개념 후보는 `AI 제안`에 적는다.
+- `AI 제안`의 줄을 `참조`로 옮기면 채택한 것이고, 지우면 거절한 것이다. 거절한 제안은 근거가 달라야 다시 적는다.
+- 새 개념을 등록하는 도구는 AI 앱에 주지 않는다. 터미널을 쓰는 AI는 `kg concept`에 `--apply`를 붙일 수 있으므로, 미리보기를 보여 주고 허락받은 뒤에만 실행하도록 지침에 적는다.
+- `Sync/` 노트에는 `Local/` 노트로 가는 연결을 적지 않는다. `Local/` 노트의 제목이 함께 나가지 않게 하려는 것이다.
 
 ## AI 대화를 학습 기록으로 남기기
 
@@ -112,6 +145,8 @@ Codex에는 `--from codex`로 적는다. 정리는 `kg service install`에 `--ch
 
 ## 폰 메모를 받을 때
 
+- Notion의 `기록 유형`이 새 노트의 `kind`가 된다. 이미 받은 노트의 `kind`는 바꾸지 않는다.
+- Notion 템플릿의 소제목 중 답을 적지 않은 것은 뺀다.
 - 노트마다 `원문` 구역만 바꾼다. `내 기록`, `참조`, `AI 제안`과 속성은 그대로 둔다.
 - 제목은 Mac에서 고치지 않은 동안에만 폰을 따라간다.
 - 다음 경우에는 파일을 건드리지 않고 `kg held`에 남긴다: `원문`을 직접 고친 노트, 지웠거나 `Local/`로 옮긴 노트, `sync: false`인 노트, 형식이 깨진 노트.

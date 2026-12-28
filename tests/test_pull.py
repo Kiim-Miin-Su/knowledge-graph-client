@@ -237,12 +237,12 @@ def test_notion_text_cannot_break_the_note():
     assert "<p />" in render(item)
 
 
-@pytest.mark.parametrize("change", [{"noteId": "../../x"}, {"noteId": 1}, {"text": None}, {"revision": True}])
+@pytest.mark.parametrize("change", [{"noteId": "../../x"}, {"noteId": 1}, {"text": None}, {"revision": True}, {"recordType": 1}])
 def test_unexpected_server_values_are_rejected(change):
     value = {
         "noteId": "a1", "revision": 1, "sourceId": "s", "sourceUrl": "", "title": "", "text": "", "domains": [],
     }  # fmt: skip
-    Incoming.parse(value)
+    assert Incoming.parse(value).record_type == ""  # 기록 유형을 모르는 예전 서버
     with pytest.raises(ServerError):
         Incoming.parse({**value, **change})
 
@@ -295,3 +295,57 @@ def test_unreachable_server_changes_nothing(vault, tmp_path, monkeypatch, capsys
     assert main(command) == 2
     assert "연결하지 못했습니다" in capsys.readouterr().err
     assert notes(vault) == []
+
+
+TEMPLATE = "### 무엇인가\n\n{answer}\n\n### 왜 남기나\n\n<p />\n\n### 직접 확인한 것은\n\n<p />\n\n### 다음에 볼 것은\n\n<p />"
+
+
+def test_unanswered_template_headings_are_left_out():
+    item = replace(MEMO, text=TEMPLATE.format(answer="READY에서 가능한가?"), source_url="")
+    assert render(item) == ["### 무엇인가", "", "READY에서 가능한가?"]
+    # 서버는 출처 링크를 본문 끝에 붙인다. 비어 있는 마지막 칸의 답이 아니다.
+    assert render(replace(item, text=item.text + "\n\nhttps://example.com/a"))[-1:] == ["https://example.com/a"]
+    assert "### 다음에 볼 것은" not in render(replace(item, text=item.text + "\n\nhttps://example.com/a"))
+
+
+def test_my_own_empty_headings_and_code_are_kept():
+    text = "## 재고 복원\n\n## 왜 남기나\n\n### 세부\n답\n\n```\n## 왜 그랬나\n```\n\n## 왜 그랬나\n"
+    kept = "\n".join(render(replace(MEMO, text=text, source_url="")))
+    assert "### 재고 복원" in kept
+    assert "### 왜 남기나\n\n#### 세부\n답" in kept
+    assert kept.endswith("```\n## 왜 그랬나\n```")
+
+
+def test_untitled_template_memo_is_named_after_the_answer():
+    assert read(new_note(replace(MEMO, title="", text=TEMPLATE.format(answer="재고를 되돌렸다")))).title == "재고를 되돌렸다"
+    assert read(new_note(replace(MEMO, title="", text=TEMPLATE.format(answer="<p />")))).title == "제목 미정"
+
+
+def test_note_received_before_the_headings_were_left_out_is_still_updated(vault, server, sync, monkeypatch):
+    item = replace(MEMO, text=TEMPLATE.format(answer="처음 답"))
+    with monkeypatch.context() as patch:
+        patch.setattr("kgclient.source.TEMPLATE_HEADINGS", frozenset())
+        server.add(item)
+        sync()
+    assert "### 왜 남기나" in (vault / PATH).read_text(encoding="utf-8")
+    server.add(replace(item, revision=2, text=TEMPLATE.format(answer="고친 답")))
+    assert sync() == ["갱신"]
+    text = (vault / PATH).read_text(encoding="utf-8")
+    assert "고친 답" in text and "### 왜 남기나" not in text
+
+
+@pytest.mark.parametrize(
+    "record_type, kind",
+    [("학습", "study"), ("설계 결정", "decision"), ("문제 해결", "troubleshooting"), ("", "capture"), ("새 유형", "capture")],
+)
+def test_record_type_becomes_the_kind(record_type, kind):
+    doc = read(new_note(replace(MEMO, record_type=record_type)))
+    assert (doc.props["type"], doc.props["kind"]) == ("record", kind)
+
+
+def test_kind_is_not_changed_after_the_first_time(vault, server, sync):
+    server.add(MEMO)
+    sync()
+    server.add(replace(MEMO, revision=2, record_type="학습"))
+    assert sync() == ["그대로"]
+    assert "kind: capture\n" in (vault / PATH).read_text(encoding="utf-8")

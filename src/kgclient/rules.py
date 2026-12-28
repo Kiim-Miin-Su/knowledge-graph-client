@@ -15,6 +15,9 @@ KINDS = {
     ("record", "study"),
     ("record", "decision"),
     ("record", "experiment"),
+    ("record", "question"),
+    ("record", "troubleshooting"),
+    ("record", "reference"),
     ("knowledge", "concept"),
     ("context", "project"),
 }
