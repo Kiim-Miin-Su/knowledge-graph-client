@@ -35,6 +35,14 @@ class VaultError(ValueError):
     pass
 
 
+def relation_at(doc: Document, link: markdown.Link) -> str | None:
+    """참조 구역에 `- STUDIES [[n-id|이름]]`처럼 적은 관계 이름."""
+    if not link.wiki or doc.section_at(link.line) != "참조":
+        return None
+    found = _RELATION.match(doc.body[link.line])
+    return found[1] if found else None
+
+
 @dataclass
 class Note:
     path: Path
@@ -59,77 +67,106 @@ class Note:
         return value if isinstance(value, str) and value else None
 
 
-def _key(text: str) -> str:
+def normalize(text: str) -> str:
     """macOS는 한글 파일명을 자모로 풀어 저장할 수 있어 NFC로 맞춰 비교한다."""
     return unicodedata.normalize("NFC", text).casefold()
 
 
+def vault_root(folder: Path) -> Path:
+    root = folder.expanduser().resolve()
+    if not any((root / name).is_dir() for name in ROOTS):
+        raise VaultError(f"{root} 안에 Local 또는 Sync 폴더가 없습니다")
+    return root
+
+
+def walk(root: Path) -> list[str]:
+    """Vault의 파일 경로. 숨김 파일, 심볼릭 링크, 안에 든 코드 저장소는 건너뛴다."""
+    found: list[str] = []
+    for folder, directories, files in os.walk(root):
+        here = Path(folder)
+        directories[:] = sorted(
+            name
+            for name in directories
+            if not name.startswith(".") and not (here / name).is_symlink() and not (here / name / ".git").exists()
+        )
+        for name in sorted(files):
+            if not name.startswith(".") and not (here / name).is_symlink():
+                found.append((here / name).relative_to(root).as_posix())
+    return found
+
+
+def is_note(relative: str) -> bool:
+    return relative.split("/", 1)[0] in ROOTS and "/" in relative and relative.endswith(".md")
+
+
+class Names:
+    """링크에 적힌 이름이 어느 파일을 가리키는지 찾는다."""
+
+    def __init__(self, root: Path, files: list[str]):
+        self._root = root
+        self._by_path: dict[str, list[str]] = defaultdict(list)
+        self._by_name: dict[str, set[str]] = defaultdict(set)
+        self._by_title: dict[str, set[str]] = defaultdict(set)
+        for relative in files:
+            name = relative.rsplit("/", 1)[-1]
+            self._by_path[normalize(relative)].append(relative)
+            self._by_name[normalize(name)].add(relative)
+            if name.lower().endswith(".md"):
+                self._by_name[normalize(name[:-3])].add(relative)
+
+    def add_titles(self, relative: str, names: list[str]) -> None:
+        for name in names:
+            if name.strip():
+                self._by_title[normalize(name.strip())].add(relative)
+
+    def named(self, name: str) -> list[str]:
+        return sorted(self._by_name.get(normalize(name), ()))
+
+    def resolve(self, source: str, target: str, wiki: bool) -> list[str]:
+        """링크가 가리킬 수 있는 파일. 하나면 확정, 없으면 끊김, 여럿이면 모호함이다."""
+        if not target:
+            return [source]
+        folder = source.rsplit("/", 1)[0]
+        if not wiki or target.startswith(("./", "../")):
+            wanted = normalize(os.path.normpath(f"{folder}/{target}"))
+            found = self._at(wanted)
+            try:
+                outside_index = not found and (self._root / folder / target).exists()
+            except (OSError, ValueError):  # 너무 길거나 경로로 쓸 수 없는 글자
+                outside_index = False
+            return [wanted] if outside_index else found
+        key = normalize(target.lstrip("/"))
+        if "/" in key:
+            same_name = self._by_name.get(key.rsplit("/", 1)[-1], ())
+            return self._at(key) or sorted(
+                f for f in same_name if normalize(f).endswith(("/" + key, "/" + key + ".md"))
+            )
+        return sorted(self._by_name.get(key) or self._by_title.get(key) or ())
+
+    def _at(self, key: str) -> list[str]:
+        return self._by_path.get(key, []) + self._by_path.get(key + ".md", [])
+
+
 class Vault:
     def __init__(self, root: Path):
-        self.root = root.expanduser().resolve()
-        if not any((self.root / name).is_dir() for name in ROOTS):
-            raise VaultError(f"{self.root} 안에 Local 또는 Sync 폴더가 없습니다")
-        self._files: list[str] = list(self._walk())
-        self._by_name: dict[str, set[str]] = defaultdict(set)
-        for relative in self._files:
-            name = relative.rsplit("/", 1)[-1]
-            self._by_name[_key(name)].add(relative)
-            if name.lower().endswith(".md"):
-                self._by_name[_key(name[:-3])].add(relative)
+        self.root = vault_root(root)
+        files = walk(self.root)
+        self._names = Names(self.root, files)
         self.notes: list[Note] = []
-        for relative in self._files:
-            if relative.split("/", 1)[0] in ROOTS and "/" in relative and relative.endswith(".md"):
+        for relative in files:
+            if is_note(relative):
                 path = self.root / relative
                 data = path.read_bytes()
                 self.notes.append(Note(path, relative, data, read(data)))
         self._note_at = {note.relative: note for note in self.notes}
         self.by_id: dict[str, list[Note]] = defaultdict(list)
-        self._by_title: dict[str, set[str]] = defaultdict(set)
         for note in self.notes:
             if note.id:
                 self.by_id[note.id].append(note)
-            aliases = note.doc.props.get("aliases")
-            names = [note.doc.title] + (aliases if isinstance(aliases, list) else [])
-            for name in names:
-                if isinstance(name, str) and name.strip():
-                    self._by_title[_key(name.strip())].add(note.relative)
-
-    def _walk(self):
-        """숨김 파일, 심볼릭 링크, 안에 든 코드 저장소는 건너뛴다."""
-        for folder, directories, files in os.walk(self.root):
-            here = Path(folder)
-            directories[:] = sorted(
-                name
-                for name in directories
-                if not name.startswith(".")
-                and not (here / name).is_symlink()
-                and not (here / name / ".git").exists()
-            )
-            for name in sorted(files):
-                if not name.startswith(".") and not (here / name).is_symlink():
-                    yield (here / name).relative_to(self.root).as_posix()
+            self._names.add_titles(note.relative, [note.doc.title, *note.doc.texts("aliases")])
 
     def named(self, name: str) -> list[str]:
-        return sorted(self._by_name.get(_key(name), ()))
-
-    def resolve(self, note: Note, link: markdown.Link) -> list[str]:
-        """링크가 가리킬 수 있는 파일. 하나면 확정, 없으면 끊김, 여럿이면 모호함이다."""
-        if not link.target:
-            return [note.relative]
-        folder = note.relative.rsplit("/", 1)[0]
-        if not link.wiki or link.target.startswith(("./", "../")):
-            wanted = _key(os.path.normpath(f"{folder}/{link.target}"))
-            found = [f for f in self._files if _key(f) in (wanted, wanted + ".md")]
-            try:
-                outside_index = not found and (self.root / folder / link.target).exists()
-            except (OSError, ValueError):  # 너무 길거나 경로로 쓸 수 없는 글자
-                outside_index = False
-            return [wanted] if outside_index else found
-        target = _key(link.target.lstrip("/"))
-        if "/" in target:
-            exact = [f for f in self._files if _key(f) in (target, target + ".md")]
-            return exact or [f for f in self._files if _key(f).endswith(("/" + target, "/" + target + ".md"))]
-        return sorted(self._by_name.get(target) or self._by_title.get(target) or ())
+        return self._names.named(name)
 
     def check(self) -> None:
         parents: dict[str, set[str]] = defaultdict(set)
@@ -163,17 +200,17 @@ class Vault:
             line = note.doc.body_line + link.line
             formal_reference = section == "참조" and not note.in_inbox
             level = ERROR if formal_reference else WARNING
-            found = self.resolve(note, link)
+            found = self._names.resolve(note.relative, link.target, link.wiki)
             if not found:
                 note.problems.append(Problem("UNRESOLVED", f"링크 대상을 찾지 못했습니다: {link.raw}", line, level))
             elif len(found) > 1:
                 note.problems.append(
                     Problem("AMBIGUOUS", f"링크 대상이 여럿입니다: {link.raw} → {', '.join(found)}", line, level)
                 )
-            relation = _RELATION.match(note.doc.body[link.line]) if section == "참조" and link.wiki else None
+            relation = relation_at(note.doc, link)
             if relation:
                 target = self._note_at.get(found[0]) if len(found) == 1 else None
-                self._check_relation(note, relation[1], target, line, parents)
+                self._check_relation(note, relation, target, line, parents)
 
     def _check_relation(
         self, note: Note, name: str, target: Note | None, line: int, parents: dict[str, set[str]]

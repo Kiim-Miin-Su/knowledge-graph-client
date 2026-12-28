@@ -1,6 +1,6 @@
 # knowledge-graph-client
 
-Obsidian Vault의 Markdown 노트를 검사하고, 수집함에 적은 메모를 정해진 형식의 노트로 정리하는 로컬 도구다. 폰에서 Notion에 적은 메모는 [knowledge-graph-sync](https://github.com/Kiim-Miin-Su/knowledge-graph-sync) 서버에서 받아 온다. AI를 쓰지 않고, 노트 내용을 밖으로 보내지 않는다.
+Obsidian Vault의 Markdown 노트를 검사하고, 수집함에 적은 메모를 정해진 형식의 노트로 정리하는 로컬 도구다. 폰에서 Notion에 적은 메모는 [knowledge-graph-sync](https://github.com/Kiim-Miin-Su/knowledge-graph-sync) 서버에서 받아 온다. 스스로 AI를 부르지 않는다. AI 앱을 직접 연결했을 때만, 그 앱이 검색한 노트가 앱으로 전달된다.
 
 ## 설치
 
@@ -22,6 +22,7 @@ export KG_VAULT="$HOME/내-vault"       # Local 또는 Sync 폴더가 들어 있
 | `.venv/bin/kg intake` | 수집함(`Local/Inbox/`, `Sync/Inbox/`) 메모가 어떻게 바뀔지 보여준다. 저장하지 않는다. |
 | `.venv/bin/kg intake --apply` | 원본을 백업하고 저장한다. 파일 위치와 이름은 그대로 둔다. |
 | `.venv/bin/kg restore Local/Inbox/메모.md` | 정리하기 전 내용으로 되돌린다. |
+| `.venv/bin/kg search 결제 취소` | 내 노트를 찾는다. `--exact`는 적은 그대로만, `--ai`는 AI 앱에 보이는 노트에서만 찾는다. |
 | `.venv/bin/kg pull` | 서버가 모은 폰 메모를 `Sync/Inbox/`에 받는다. `--watch 30`을 붙이면 30초마다 되풀이한다. |
 | `.venv/bin/kg held` | 자동으로 반영하지 않은 변경과 이유를 보여준다. `--take ID`는 받은 원문을 쓰고 `--drop ID`는 버린다. |
 
@@ -43,6 +44,30 @@ export KG_VAULT="$HOME/내-vault"       # Local 또는 Sync 폴더가 들어 있
 - 읽은 뒤 저장하기 전에 파일이 바뀌었으면 저장하지 않는다. 정리한 뒤 편집한 파일은 되돌리지 않는다.
 - YAML이 깨졌거나 구역이 일부만 있는 메모는 추측하지 않고 이유와 함께 보류한다.
 - 작성일을 추정하지 않으므로 `created_on`은 자동으로 채우지 않는다.
+
+## 검색
+
+- 직접 맞는 노트를 찾고, 거기서 링크를 두 단계까지 따라가 관련도 순으로 보여준다. 연결로 찾은 노트에는 지나온 길을 적는다.
+- `AI 제안` 구역의 링크는 따라가지 않는다. 가리키는 노트가 없거나 여럿인 링크도 따라가지 않는다.
+- 색인은 `~/.knowledge-graph-client/index.sqlite`에 둔다. 검색할 때마다 바뀐 노트만 다시 읽으며, 파일을 지워도 다시 만들어진다. 노트는 바꾸지 않는다.
+- 글자로 찾으므로 `쿠버네티스`로 `Kubernetes`만 적힌 노트는 찾지 못한다. 자주 쓰는 다른 이름은 노트의 `aliases`나 `keywords`에 적는다.
+
+### AI 앱에서 검색
+
+Python 3.11 이상에서 `.venv/bin/pip install -e '.[mcp]'`로 추가 설치한 뒤, AI 앱의 MCP 설정에 아래처럼 등록한다. 경로는 모두 절대 경로로 적는다.
+
+```json
+{
+  "mcpServers": {
+    "knowledge-graph": {
+      "command": "/절대/경로/knowledge-graph-client/.venv/bin/kg",
+      "args": ["--vault", "/절대/경로/내-vault", "mcp"]
+    }
+  }
+}
+```
+
+**AI 앱이 찾은 노트의 내용은 그 앱의 회사로 전송된다.** 그래서 `Sync/`에 있고 속성이 `ai: "external"`인 노트만 보인다. `Local/`의 노트, `ai`가 `off`나 `local`인 노트, `sync: false`인 노트, 형식을 읽을 수 없는 노트는 보이지 않고 연결을 따라갈 때도 지나지 않는다. 폰에서 새로 받는 메모는 `external`로 만들어지며, 숨기려면 `off`로 바꾼다. AI 앱은 노트를 읽기만 한다.
 
 ## 폰 메모를 받을 때
 

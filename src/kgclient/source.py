@@ -49,7 +49,7 @@ def new_note(item: Incoming) -> bytes:
         "aliases: []",
         f"source_id: {json.dumps(item.source_id, ensure_ascii=False)}",
         'agent_review: "pending"',
-        'ai: "off"',
+        'ai: "external"',  # Notion에 이미 있는 글이다. 숨기려면 노트에서 off로 바꾼다
         "publication_candidate: false",
         "---",
         f"# {title_of(item)}", "",

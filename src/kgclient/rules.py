@@ -48,6 +48,11 @@ class Document:
     def title(self) -> str:
         return next((h.text for h in self.headings if h.level == 1), "")
 
+    def texts(self, name: str) -> list[str]:
+        """문자열 목록 속성. 형식이 틀린 값은 뺀다."""
+        value = self.props.get(name)
+        return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
+
     def section_at(self, line: int) -> str:
         name = ""
         for h in self.headings:

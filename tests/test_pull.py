@@ -148,7 +148,7 @@ def test_excluded_note_is_not_updated(vault, server, sync, excluded):
     if excluded == "move":
         path = path.rename(vault / "Local/Study/n-a1.md")
     else:
-        edit(vault, 'ai: "off"\n', 'ai: "off"\nsync: false\n')
+        edit(vault, 'ai: "external"\n', 'ai: "external"\nsync: false\n')
     before = path.read_bytes()
     server.add(replace(MEMO, revision=2, text="고침"))
     assert sync() == ["보류"]

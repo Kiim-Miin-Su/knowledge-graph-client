@@ -3,20 +3,23 @@ from __future__ import annotations
 import argparse
 import difflib
 import os
+import sqlite3
 import sys
 import time
 import uuid
 from pathlib import Path
 
 from kgclient import service
+from kgclient.index import Index
 from kgclient.intake import convert
 from kgclient.pull import Hold, State, apply, exclusive, pull
 from kgclient.rules import ERROR, Problem
 from kgclient.server import Server, ServerError, keychain_token
+from kgclient.search import excerpt, search
 from kgclient.service import ServiceError
 from kgclient.source import SourceError
 from kgclient.store import Store, StoreError
-from kgclient.vault import Vault, VaultError
+from kgclient.vault import Vault, VaultError, vault_root
 
 _PREVIEW_ID = "00000000-0000-0000-0000-000000000000"
 
@@ -33,23 +36,27 @@ def main(argv: list[str] | None = None) -> int:
         print("Vault 폴더를 --vault 또는 환경 변수 KG_VAULT로 지정해 주세요", file=sys.stderr)
         return 2
     try:
-        vault = Vault(Path(args.vault))
+        root = vault_root(Path(args.vault))
         if args.command == "check":
-            return check(vault)
-        store = Store(Path(args.state), vault.root)
+            return check(Vault(root))
+        store = Store(Path(args.state), root)
+        if args.command == "search":
+            return find(store, " ".join(args.query), args.limit, args.ai, args.exact)
+        if args.command == "mcp":
+            return serve(store)
         if args.command == "intake":
-            return intake(vault, store, args.apply)
+            return intake(Vault(root), store, args.apply)
         if args.command == "restore":
-            return restore(vault, store, args.path)
+            return restore(store, args.path)
         if args.command == "pull":
             return pull_changes(store, args.server, args.watch)
         if args.command == "service":
-            service.install(vault.root, store.folder, args.server_dir)
+            service.install(root, store.folder, args.server_dir)
             return show_status()
         return held(store, args.take, args.drop)
     except KeyboardInterrupt:
         return 0
-    except (VaultError, StoreError, ServerError, ServiceError, Hold, SourceError, OSError) as error:
+    except (VaultError, StoreError, ServerError, ServiceError, Hold, SourceError, OSError, sqlite3.Error) as error:
         print(f"중단: {error}", file=sys.stderr)
         return 2
 
@@ -68,6 +75,12 @@ def _parser() -> argparse.ArgumentParser:
     command.add_argument("--apply", action="store_true", help="원본을 백업하고 실제로 저장한다")
     command = commands.add_parser("restore", help="정리하기 전 내용으로 되돌린다")
     command.add_argument("path", help="Vault 기준 경로. 예: Local/Inbox/메모.md")
+    command = commands.add_parser("search", help="내 노트를 찾는다. 연결된 노트도 두 단계까지 찾는다")
+    command.add_argument("query", nargs="+", metavar="찾을말")
+    command.add_argument("--limit", type=int, default=10, help="보여줄 노트 수 (기본값: 10)")
+    command.add_argument("--exact", action="store_true", help="적은 그대로 이어진 글자만 찾는다")
+    command.add_argument("--ai", action="store_true", help="AI 앱에 보이는 노트에서만 찾는다")
+    commands.add_parser("mcp", help="AI 앱이 노트를 검색하도록 연결한다. AI 앱이 직접 실행한다")
     command = commands.add_parser("pull", help="서버가 수집한 메모를 Sync/Inbox에 받는다")
     command.add_argument("--server", default=os.environ.get("KG_SERVER", "http://127.0.0.1:8080"), help="서버 주소")
     command.add_argument("--watch", type=int, metavar="초", help="멈출 때까지 이 간격으로 되풀이한다")
@@ -134,12 +147,38 @@ def intake(vault: Vault, store: Store, apply: bool) -> int:
     return 1 if held else 0
 
 
-def restore(vault: Vault, store: Store, relative: str) -> int:
-    path = (vault.root / relative).resolve()
-    if vault.root not in path.parents:
+def restore(store: Store, relative: str) -> int:
+    path = (store.vault / relative).resolve()
+    if store.vault not in path.parents:
         raise StoreError("Vault 안의 경로만 되돌릴 수 있습니다")
-    backup = store.restore(path.relative_to(vault.root).as_posix())
+    backup = store.restore(path.relative_to(store.vault).as_posix())
     print(f"되돌림 {relative} (백업 {backup})")
+    return 0
+
+
+def find(store: Store, query: str, limit: int, ai: bool, exact: bool) -> int:
+    with Index(store) as index:
+        hits = search(index, query, max(1, limit), external=ai, exact=exact)
+    for number, hit in enumerate(hits, 1):
+        print(f"{number}. {hit.title}{'' if hit.reviewed else ' (미검토)'}")
+        if hit.via:
+            print(f"   연결: {' > '.join(hit.via)} > 이 노트")
+        for passage in hit.passages:
+            text = " ".join(excerpt(passage.text, query, 160).split())
+            print(f"   {passage.section + ': ' if passage.section else ''}{text}")
+        print(f"   {hit.path}{f':{hit.passages[0].line}' if hit.passages else ''}")
+    if not hits:
+        print("찾은 노트가 없습니다" + (". AI 앱에는 Sync 폴더에서 ai가 external인 노트만 보입니다" if ai else ""))
+    return 0
+
+
+def serve(store: Store) -> int:
+    try:
+        from kgclient.mcp_server import build
+    except ModuleNotFoundError:
+        print("AI 앱 연결에는 Python 3.11 이상과 추가 설치가 필요합니다: pip install -e '.[mcp]'", file=sys.stderr)
+        return 2
+    build(store).run(transport="stdio")
     return 0
 
 
