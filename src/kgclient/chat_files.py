@@ -17,6 +17,7 @@ from typing import Iterator
 from kgclient.chat import OFF, OTHER_AI, Line, Settings, append, clean, load, read, save, spool, stored
 from kgclient.store import Store
 
+_CODEX = ("sessions", "archived_sessions")
 _ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
 _SAME_PROMPT = timedelta(seconds=10)  # hook이 적은 시각과 대화 파일의 시각이 이만큼 가까우면 같은 글이다
 _SAME_ANSWER = timedelta(seconds=60)
@@ -35,9 +36,22 @@ def files() -> list[tuple[str, Path]]:
     """(모은 글의 파일 이름, 대화 파일). 이름은 hook이 받는 session_id로 짓는다."""
     home = Path.home()
     found = [("claude", file) for file in (home / ".claude/projects").glob("*/*.jsonl")]
-    for folder in ("sessions", "archived_sessions"):
+    for folder in _CODEX:
         found += [("codex", file) for file in (home / ".codex" / folder).rglob("rollout-*.jsonl")]
     return [(f"{tool}-{session[0]}", file) for tool, file in found if (session := _ID.search(file.stem))]
+
+
+def by_person(name: str) -> bool:
+    """Codex 앱은 스스로 연 대화에도 hook을 실행하는데, 그런 대화는 파일이 없거나 사용자의 대화가 아니라고 표시한다.
+
+    첫 질문 때는 사용자의 대화도 아직 파일이 없을 수 있어서, hook이 아니라 정리할 때 확인한다.
+    """
+    tool, _, session = name.partition("-")
+    if tool != "codex":
+        return True
+    found = [file for folder in _CODEX for file in (Path.home() / ".codex" / folder).rglob(f"rollout-*{session}.jsonl*")]
+    plain = [file for file in found if file.suffix == ".jsonl"]
+    return _is_user(next(_rows(plain[0]), {}).get("payload") or {}) if plain else bool(found)
 
 
 def changed_within(minutes: int) -> set[str]:
@@ -156,7 +170,7 @@ def _codex(file: Path) -> Iterator[Said]:
     for row in _rows(file):
         kind, payload = row.get("type"), row.get("payload") or {}
         if kind == "session_meta":
-            if payload.get("thread_source", "user") != "user" or payload.get("source") == "exec":
+            if not _is_user(payload):
                 return
             folder = str(payload.get("cwd") or "")
         if kind != "event_msg":
@@ -174,6 +188,10 @@ def _codex(file: Path) -> Iterator[Said]:
             answer = None
     if answer:
         yield answer
+
+
+def _is_user(about: dict) -> bool:
+    return about.get("thread_source", "user") == "user" and about.get("source") != "exec"
 
 
 def _rows(file: Path) -> Iterator[dict]:

@@ -87,6 +87,8 @@ def _write_one(store: Store, settings: Settings, file: Path, lines: list[Line], 
     tool, session = _name(file)
     if _trivial(lines):
         return Outcome("건너뜀", session, "짧은 대화"), {}
+    if not chat_files.by_person(file.stem):
+        return Outcome("건너뜀", session, "사용자의 대화가 아님"), {}
     # 정리한 지 오래돼 모은 글을 지운 대화를 다시 이어 가면, 예전 노트를 덮지 않고 새 노트로 만든다
     part = f":{done['part']}" if done.get("part") else ""
     note_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"knowledge-graph-chat:{tool}:{session}{part}"))

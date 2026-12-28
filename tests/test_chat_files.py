@@ -150,6 +150,21 @@ def test_leaves_codex_subagents_and_scripts(home, store, about):
     assert recorded(store) == []
 
 
+@pytest.mark.parametrize(
+    ("about", "suffix", "asked"),
+    [(None, "", 0), ({"thread_source": "memory"}, "", 0), ({}, "", 1), ({}, ".zst", 1)],
+)
+def test_does_not_summarize_chats_codex_opened_by_itself(home, store, about, suffix, asked):
+    chat.append(chat.spool(store) / f"codex-{SESSION}.jsonl", "me", "Summarize the memories below. " * 20, "/w", START)
+    os.utime(chat.spool(store) / f"codex-{SESSION}.jsonl", (START.timestamp(),) * 2)
+    if about is not None:
+        file = codex(home, **about)
+        file.rename(file.with_name(file.name + suffix))
+    calls = []
+    outcomes = chat_writer.write(store, 30, lambda tool, text: calls.append(tool) or {"keep": False})
+    assert [o.action for o in outcomes] == ["건너뜀"] and len(calls) == asked
+
+
 def test_respects_off_word_excluded_folder_and_start(home, store):
     claude(home, (0, me("회사 이야기")), (1, me("이 대화는 #기록안함")))
     chat_files.catch_up(store, 30)
