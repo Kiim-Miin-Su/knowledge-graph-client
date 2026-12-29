@@ -19,6 +19,18 @@ def test_valid_linked_notes(vault, put):
     assert problems(vault, "Local/Study/n-a1.md") == []
 
 
+def test_readable_file_name_keeps_note_id_and_links(vault, put):
+    path = "Sync/Concepts/MSA · 보상 트랜잭션.md"
+    put(path, note_text("b1", title="MSA · 보상 트랜잭션", type_="knowledge", kind="concept"))
+    put("Local/Study/n-a1.md", note_text("a1", references="- STUDIES [[Sync/Concepts/MSA · 보상 트랜잭션]]"))
+    checked = Vault(vault)
+    checked.check()
+    assert all(not note.problems for note in checked.notes)
+    target = checked.by_id["b1"][0]
+    assert target.relative == path
+    assert checked.related(checked.by_id["a1"][0]) == [("STUDIES", target)]
+
+
 def test_same_title_with_different_ids_stays_separate_and_ambiguous(vault, put):
     put("Local/Study/n-a1.md", note_text("a1", title="Day09"))
     put("Local/Study/n-a2.md", note_text("a2", title="Day09"))

@@ -300,8 +300,6 @@ class Vault:
         name = _NOTE_NAME.match(note.path.name)
         if name and name[1] != note.id:
             note.problems.append(Problem("FILE_NAME", f"파일명은 n-{note.id}.md여야 합니다"))
-        elif not name and not note.in_inbox:
-            note.problems.append(Problem("FILE_NAME", f"정식 노트의 파일명은 n-{note.id}.md를 권장합니다", level=WARNING))
 
     def _check_vocabulary(self, note: Note) -> None:
         """소제목과 대분류가 사용자가 정한 목록에 있는지 본다. 글을 쓰는 일은 막지 않으므로 주의로만 알린다."""

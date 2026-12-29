@@ -155,14 +155,15 @@ def test_excluded_note_is_not_updated(vault, server, sync, excluded):
     assert path.read_bytes() == before
 
 
-def test_note_moved_inside_sync_is_updated_in_place(vault, server, sync):
+@pytest.mark.parametrize("moved", ["Sync/Study/n-a1.md", "Sync/Study/결제 취소.md"])
+def test_note_moved_inside_sync_is_updated_in_place(vault, server, sync, moved):
     server.add(MEMO)
     sync()
     (vault / "Sync/Study").mkdir()
-    (vault / PATH).rename(vault / "Sync/Study/n-a1.md")
+    (vault / PATH).rename(vault / moved)
     server.add(replace(MEMO, revision=2, text="고침"))
     assert sync() == ["갱신"]
-    assert notes(vault) == ["Sync/Study/n-a1.md"]
+    assert notes(vault) == [moved]
 
 
 def test_unreadable_note_does_not_create_a_second_file(vault, server, sync):

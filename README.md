@@ -41,6 +41,7 @@ export KG_VAULT="$HOME/내-vault"       # Local 또는 Sync 폴더가 들어 있
 - 맨 위 YAML 속성: `schema_version`, `id`, `type`, `kind`, `domains`, `context_ids`, `aliases`, `ai`, `publication_candidate`
 - 제목(`#`) 하나와 `## 원문`, `## 내 기록`, `## 참조`, `## AI 제안` 네 구역
 - `type/kind`: `record/capture`, `record/study`, `record/question`, `record/decision`, `record/experiment`, `record/troubleshooting`, `record/reference`, `knowledge/concept`, `context/project`
+- 파일명은 자동 생성 기본값 `n-<id>.md` 또는 제목을 바탕으로 정한 이름을 쓸 수 있다. 식별자는 YAML의 `id`다. 파일 이름을 바꿀 때는 기존 Markdown 링크와 목차의 경로도 함께 바꾼다.
 
 형식 외에 중복 ID, 끊어지거나 여러 곳을 가리키는 링크, 잘못된 관계(`- STUDIES [[n-id|이름]]`)를 찾는다. 코드 안의 제목과 링크, AI 제안 구역의 링크는 세지 않는다.
 
@@ -160,6 +161,9 @@ Codex에는 `--from codex`로 적는다. 정리는 `kg service install`에 `--ch
 
 1. **모으기** · 내 질문과 AI의 마지막 답만 Vault 밖의 `~/.knowledge-graph-client/chats/`에 둔다. 토큰, 비밀번호, 이메일, 전화번호는 저장하기 전에 가린다. 붙여 넣은 글은 글자 수만 남긴다. 명령 실행 결과와 파일 내용, 하위 에이전트와 스크립트로 돌린 대화, 다른 AI가 보낸 글과 그 답, 답 끝에 붙은 바뀐 노트와 코칭 안내는 모으지 않는다. 노트로 정리하고 30일이 지나면 지운다.
 2. **정리하기** · 30분 동안 멈춘 대화를 한 장으로 요약한다. Claude와의 대화는 `claude`가, Codex와의 대화는 `codex`가 요약하므로 다른 회사로 보내지 않는다. 구독 사용량을 쓰며 하루 20번까지만 부른다. 짧은 대화와 실행만 시킨 대화는 노트로 만들지 않는다. 이어서 나눈 대화는 같은 노트를 고친다.
+
+   새 대화 노트의 제목은 관련 노트와 같은 주제명을 사용하고, `상위 주제 · 구체 질문`으로 적는다. 단일 개념은 이름만 쓴다. 같은 대화가 이어지면 이미 저장된 제목을 유지한다.
+
 3. **같이 볼지 묻기** · 그날 첫 질문 때 바뀐 노트가 있으면, AI가 답한 뒤 같이 볼지 한 번 묻는다. AI에 보이는 노트가 바뀌지 않았으면 묻지 않는다.
 4. **관련 노트 붙이기** · 질문에 노트의 제목이나 별칭이 나오면 그 노트를 대화에 붙인다. 이 Mac에서 찾으므로 AI를 부르지 않으며, AI 앱에서 검색할 때와 같은 노트만 보인다.
 
