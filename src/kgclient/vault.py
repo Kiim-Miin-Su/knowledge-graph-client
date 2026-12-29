@@ -246,20 +246,30 @@ class Vault:
         templates = [] if validate(doc) else self._templates.get(_kind(doc), [])
         if len(templates) != 1 or [h.text for h in templates[0].headings if h.level == 2] != SECTIONS:
             return data
-        (start, end), (first, last) = _mine(doc), _mine(templates[0])
+        first, last = _mine(templates[0])
         form = templates[0].body[first:last]
-        given = {line.strip() for found in self._templates.values() for template in found for line in template.body}
         known = {h.text for h in own_headings(templates[0])}
-        if (
-            not any(line.strip() for line in form)
-            or any(markdown.written(line, given) for line in doc.body[start:end])
-            or any(h.text in known for h in own_headings(doc))
-        ):
+        if not any(line.strip() for line in form) or any(h.text in known for h in own_headings(doc)):
+            return data
+        return self._rewritten(data, doc, form)
+
+    def without_form(self, data: bytes) -> bytes:
+        """`내 기록`에 템플릿의 양식만 남아 있고 적은 글이 없으면 비운다. 그 밖에는 받은 그대로 돌려준다."""
+        doc = read(data)
+        if validate(doc) or not any(line.strip() for line in doc.body[slice(*_mine(doc))]):
+            return data
+        return self._rewritten(data, doc, [""])
+
+    def _rewritten(self, data: bytes, doc: Document, mine: list[str]) -> bytes:
+        """`내 기록`을 mine으로 바꾼다. 어느 템플릿에도 없는 줄이 하나라도 있으면 내가 적은 글이므로 바꾸지 않는다."""
+        start, end = _mine(doc)
+        given = {line.strip() for found in self._templates.values() for template in found for line in template.body}
+        if any(markdown.written(line, given) for line in doc.body[start:end]):
             return data
         lines = data.decode("utf-8").split("\n")
         end_of_line = "\r" if lines[0].endswith("\r") else ""
         at = doc.body_line - 1
-        lines[at + start : at + end] = [line + end_of_line for line in form]
+        lines[at + start : at + end] = [line + end_of_line for line in mine]
         result = "\n".join(lines).encode("utf-8")
         return data if validate(read(result)) else result
 

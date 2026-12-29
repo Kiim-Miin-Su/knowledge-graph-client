@@ -196,3 +196,11 @@ def test_the_blank_form_of_another_kind_is_replaced(forms):
 )
 def test_the_form_never_replaces_what_i_wrote_or_trimmed(forms, note):
     assert forms.with_form(note.encode()) == note.encode()
+
+
+def test_a_blank_form_can_be_taken_out_but_not_my_words(forms):
+    blank = note_text("a1").replace("## 내 기록\n\n\n", "## 내 기록\n\n")
+    assert forms.without_form(note_text("a1", mine=FORM).encode()).decode() == blank
+    assert forms.without_form(note_text("a1", mine=OTHER_FORM).encode()).decode() == blank
+    for kept in (note_text("a1"), blank, note_text("a1", mine=FORM.replace("> \n", "> 내가 쓴 답\n")), "양식이 없는 메모\n"):
+        assert forms.without_form(kept.encode()) == kept.encode()

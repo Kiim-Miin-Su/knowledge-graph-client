@@ -116,6 +116,14 @@ def new_note(item: Incoming) -> bytes:
     return data
 
 
+def follows_template(doc: Document) -> bool:
+    """Notion 템플릿의 소제목 아래에 답을 적은 폰 메모인지. 답이 이미 `원문`에 양식대로 있어 `내 기록`에 같은 양식을 또 두지 않는다."""
+    if not str(doc.props.get("source_id", "")).startswith("notion:") or check_structure(doc):
+        return False
+    start, end = _span(doc)
+    return any(start <= heading.line < end and heading.text in TEMPLATE_HEADINGS for heading in doc.headings)
+
+
 def fingerprint(lines: list[str]) -> str:
     return digest("\n".join(lines).strip().encode("utf-8"))
 

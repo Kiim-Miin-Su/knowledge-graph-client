@@ -169,7 +169,7 @@ def build(store: Store, propose: bool = False) -> MCPServer:
         reject: Annotated[ReviewChoice, Field(description="사용자가 거절로 기억하라고 한 것")] = ReviewChoice(),
         finished: Annotated[bool, Field(description="이 노트를 다 봤으면 true. 남은 것을 다음에 다시 보려면 false")] = True,
     ) -> dict[str, Any]:
-        """사용자가 번호로 고른 것을 노트 하나에 반영한다. 사용자가 답하기 전에는 부르지 않는다. 원문과 내 기록에 적은 글은 바꾸지 않는다. 종류를 정하면 글을 적지 않은 내 기록에 그 종류의 양식이 들어간다."""
+        """사용자가 번호로 고른 것을 노트 하나에 반영한다. 사용자가 답하기 전에는 부르지 않는다. 원문과 내 기록에 적은 글은 바꾸지 않는다. 종류를 정하면 글을 적지 않은 내 기록의 양식이 그 종류에 맞게 바뀐다."""
         try:
             titles = {**reject.titles(), **accept.titles()}
             done = review.apply(store, note_id, title, version, accept.chosen(), reject.chosen(), finished, titles)

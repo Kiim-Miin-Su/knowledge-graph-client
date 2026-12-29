@@ -351,12 +351,18 @@ def test_note_received_before_the_headings_were_left_out_is_still_updated(vault,
     assert "고친 답" in text and "### 왜 남기나" not in text
 
 
-def test_a_new_note_comes_with_the_form_of_its_kind(vault, server, sync):
-    form = "### 오늘의 질문\n\n> [!question] 무엇이 궁금했나\n> \n"
+@pytest.fixture
+def form(vault):
+    """Vault에 둔 학습 양식."""
+    text = "### 오늘의 질문\n\n> [!question] 무엇이 궁금했나\n> \n"
     (vault / "templates").mkdir()
     (vault / "templates/study.md").write_text(
-        f"---\ntype: record\nkind: study\n---\n# {{{{title}}}}\n\n## 원문\n\n## 내 기록\n\n{form}\n## 참조\n\n## AI 제안\n", encoding="utf-8"
+        f"---\ntype: record\nkind: study\n---\n# {{{{title}}}}\n\n## 원문\n\n## 내 기록\n\n{text}\n## 참조\n\n## AI 제안\n", encoding="utf-8"
     )
+    return text
+
+
+def test_a_new_note_comes_with_the_form_of_its_kind(vault, server, sync, form):
     server.add(replace(MEMO, record_type="학습"), replace(MEMO, note_id="a2", source_id="notion:p2"))
     assert sync() == ["새 노트", "새 노트"]
     assert f"## 내 기록\n\n{form}\n## 참조" in (vault / PATH).read_text(encoding="utf-8")
@@ -369,6 +375,26 @@ def test_a_new_note_comes_with_the_form_of_its_kind(vault, server, sync):
     checked = Vault(vault)
     checked.check()
     assert [note.problems for note in checked.notes] == [[], []]
+
+
+def test_a_memo_answered_in_a_notion_template_gets_no_second_form(vault, server, sync, form):
+    answered = "### 오늘의 질문\n\n컨슈머가 늘면 파티션은 어떻게 나뉘나\n\n### 내가 이해한 내용\n\n<p />"
+    not_yet = "### 오늘의 질문\n\n<p />\n\n### 내가 이해한 내용\n\n<p />"
+    study = replace(MEMO, record_type="학습")
+    later = [replace(study, note_id=name, source_id=f"notion:{name}", text=not_yet) for name in ("a2", "a3")]
+    server.add(replace(study, text=answered), *later)
+    assert sync() == ["새 노트"] * 3
+    text = lambda name: (vault / f"Notes/Inbox/n-{name}.md").read_text(encoding="utf-8")  # noqa: E731
+    assert "## 내 기록\n\n## 참조" in text("a1")  # 답이 이미 원문에 양식대로 있다
+    assert f"## 내 기록\n\n{form}\n## 참조" in text("a2")  # 아직 답을 적지 않았다
+    edit(vault, "> \n", "> Mac에서 적은 답\n", "Notes/Inbox/n-a3.md")
+    server.add(*(replace(memo, revision=2, text=answered) for memo in later))
+    assert sync() == ["갱신", "갱신"]
+    assert "## 내 기록\n\n## 참조" in text("a2")  # 폰에서 답을 적어 오면 먼저 넣은 빈 양식을 걷는다
+    assert f"## 내 기록\n\n{form}\n## 참조".replace("> \n", "> Mac에서 적은 답\n") in text("a3")
+    checked = Vault(vault)
+    checked.check()
+    assert [note.problems for note in checked.notes] == [[], [], []]
 
 
 @pytest.mark.parametrize(

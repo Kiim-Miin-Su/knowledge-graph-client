@@ -357,6 +357,19 @@ def test_only_deciding_the_kind_brings_a_form_and_my_words_stay(notes, forms, ol
     assert (vault / MEMO).read_text(encoding="utf-8") == memo(kind="study")
 
 
+def test_deciding_the_kind_of_a_memo_answered_in_a_notion_template_leaves_no_blank_form(notes, forms, old, vault, pick):
+    for mine, kind in (("", "question"), (FORMS["capture"], "troubleshooting")):  # 같은 종류를 되풀이하면 거절로 기억한다
+        phone = memo(source="### 핵심 질문이나 떠오른 생각\n재고를 먼저 되돌리나", mine=mine).replace('ai: "external"', 'source_id: "notion:p1"\nai: "external"')
+        old(MEMO, phone)
+        assert actions(pick(Choice(kind=kind))) == ["반영"]
+        doc = read((vault / MEMO).read_bytes())
+        assert doc.props["kind"] == kind and own_headings(doc) == [] and validate(doc) == []
+    free = memo(source="재고를 먼저 되돌리나", mine="").replace('ai: "external"', 'source_id: "notion:p1"\nai: "external"')
+    old(MEMO, free)
+    pick(Choice(kind="study"))
+    assert [h.text for h in own_headings(read((vault / MEMO).read_bytes()))] == ["오늘의 질문"]
+
+
 def test_a_memo_without_a_form_gets_the_form_of_the_kind_i_picked(notes, forms, old, vault, look, store):
     for name, choice, heading in (("가", Choice(form=True), "떠오른 생각"), ("나", Choice(form=True, kind="study"), "오늘의 질문")):
         path = f"Notes/Inbox/{name}.md"

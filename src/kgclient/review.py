@@ -12,7 +12,7 @@ from contextlib import closing
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from kgclient import concept, frontmatter, markdown
+from kgclient import concept, frontmatter, markdown, source
 from kgclient.concept import REGISTERED, Concept, Registry
 from kgclient.index import is_external
 from kgclient.intake import convert
@@ -326,8 +326,9 @@ class _Edit:
                 self._try(f"링크 {repair.link} → {self._title(repair.target_id)}", self._repair, judge, repair)
             if mine != (note.doc.title, _mine(note.doc)) or (note.data != self._before and validate(note.doc)):
                 raise ReviewError("고른 것을 적으면 노트의 구역이 깨져 저장하지 않았습니다")
-        if note.doc.props.get("kind") != kind:  # 종류를 정했다. 적은 글이 없는 `내 기록`에는 그 종류의 양식을 넣는다
-            self._write(self._vault.with_form(note.data))
+        if note.doc.props.get("kind") != kind:  # 종류를 정했다. 적은 글이 없는 `내 기록`의 양식을 그 종류에 맞춘다
+            fit = self._vault.without_form if source.follows_template(note.doc) else self._vault.with_form
+            self._write(fit(note.data))
         if accept.move:
             self._try("위치", self._move)
         self._save()

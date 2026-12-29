@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 
 from kgclient import source
-from kgclient.rules import check_structure
+from kgclient.rules import check_structure, read
 from kgclient.server import CursorExpired, Incoming, Server
 from kgclient.store import Store, StoreError
 from kgclient.vault import INBOX, ROOT, Note, Vault
@@ -150,7 +150,9 @@ def apply(vault: Vault, store: Store, state: State, item: Incoming, force: bool 
         if previous and not force:
             raise Hold("Mac에서 지웠거나 Vault 밖으로 옮긴 노트입니다")
         relative = f"{ROOT}/{INBOX}/n-{item.note_id}.md"
-        store.create(relative, vault.with_form(source.new_note(item)))
+        data = source.new_note(item)
+        # Notion 템플릿으로 쓴 메모는 답이 이미 원문에 양식대로 있다. 빈 양식은 자유롭게 쓴 메모에만 넣는다
+        store.create(relative, data if source.follows_template(read(data)) else vault.with_form(data))
         state.save_applied(item.note_id, received, title)
         return Outcome("새 노트", item.note_id, relative)
 
@@ -165,7 +167,10 @@ def apply(vault: Vault, store: Store, state: State, item: Incoming, force: bool 
     if current == received and new_title is None:
         state.save_applied(item.note_id, received, title)
         return Outcome("그대로", item.note_id, note.relative)
-    store.replace(note.relative, note.data, source.replace_source(note.data, lines, new_title), item.note_id)
+    after = source.replace_source(note.data, lines, new_title)
+    if source.follows_template(read(after)):  # 폰에서 템플릿에 답을 적어 왔다. 먼저 넣어 둔 빈 양식은 걷는다
+        after = vault.without_form(after)
+    store.replace(note.relative, note.data, after, item.note_id)
     state.save_applied(item.note_id, received, title)
     return Outcome("갱신", item.note_id, note.relative)
 
