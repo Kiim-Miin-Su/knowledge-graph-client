@@ -96,6 +96,16 @@ def name_key(text: str) -> str:
     return re.sub(r"[\s_-]+", "", normalize(text)) or normalize(text)
 
 
+def name_pattern(name: str) -> re.Pattern:
+    """'사가 패턴'과 '사가패턴'은 같은 이름이고, 'AI'는 'main'에 나온 것이 아니다. 한글 뒤에는 조사가 붙을 수 있다."""
+    words = [re.escape(word) for word in re.split(r"[\s_-]+", normalize(name)) if word]
+    if not words:
+        return re.compile("(?!)")
+    before = "(?<![가-힣])" if "가" <= words[0][0] <= "힣" else "(?<![a-z0-9])"
+    after = "(?![a-z0-9])" if words[-1][-1].isascii() else ""
+    return re.compile(before + r"[\s_-]*".join(words) + after)
+
+
 def vault_root(folder: Path) -> Path:
     root = folder.expanduser().resolve()
     if not (root / ROOT).is_dir():

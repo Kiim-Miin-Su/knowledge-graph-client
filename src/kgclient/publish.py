@@ -11,10 +11,12 @@ import unicodedata
 from pathlib import Path, PurePosixPath
 
 from kgclient import frontmatter
+from kgclient.concept import REGISTERED, Registry, concepts
 from kgclient.pull import exclusive
 from kgclient.secrets import mask
 from kgclient.store import Store, StoreError, digest
-from kgclient.vault import PUBLISH, ROOT, normalize
+from kgclient.topics import Topics
+from kgclient.vault import PUBLISH, ROOT, Vault, normalize
 
 REMOTE = "git@github.com:Kiim-Miin-Su/backend-study-notes.git"
 BRANCH = "main"
@@ -84,21 +86,41 @@ def articles(folder: Path) -> list[Path]:
     return [path for path in visible(folder, "*.md") if path.is_file() and not path.is_symlink()]
 
 
-def topic(path: Path, folder: Path, tags: object) -> str:
-    """사이트에서 놓일 폴더. 원고가 든 폴더를 따르고, 맨 위에 둔 글은 태그와 이름이 같은 폴더로 보낸다."""
-    if path.parent != folder:
-        return nfc(path.parent.relative_to(folder).as_posix())
-    places: dict[str, str] = {}
-    for place in visible(folder, "*"):
-        if place.is_dir():
-            relative = nfc(place.relative_to(folder).as_posix())
-            places.setdefault(normalize(place.name), relative)
-            places[normalize(relative)] = relative
-    for tag in tags if isinstance(tags, list) else [tags]:
-        found = places.get(normalize(str(tag)).replace(" ", "-"))
-        if found:
-            return found
-    return UNSORTED
+def home(path: Path, folder: Path) -> str:
+    """원고가 든 폴더가 사이트의 폴더다. 맨 위에 남은 글은 주제를 찾지 못한 글이다."""
+    return UNSORTED if path.parent == folder else nfc(path.parent.relative_to(folder).as_posix())
+
+
+def texts(value: object) -> list[str]:
+    return [str(item) for item in value] if isinstance(value, list) else [value] if isinstance(value, str) else []
+
+
+def arrange(store: Store, folder: Path) -> list[str]:
+    """맨 위에 둔 글을 주제에 맞는 폴더로 옮긴다. 폴더에 든 글은 다시 정하지 않으므로 본문을 고쳐도 주소가 그대로다."""
+    ready, _ = collect(folder)
+    loose = [path for path in articles(folder) if path.parent == folder and f"{UNSORTED}/{nfc(path.name)}" in ready]
+    if not loose:
+        return []
+    homes: dict[str, str] = {}
+    for path in articles(folder):
+        if path.parent != folder:
+            homes[str(source(path)[2].get("title") or path.stem)] = homes[nfc(path.stem)] = home(path, folder)
+    vault = Vault(store.vault)
+    with Registry(store) as registry:  # 공개되는 폴더 이름에 숨긴 개념이 나오지 않게 external만 쓴다
+        known = [found for found in concepts(vault, registry, external=True) if found.status == REGISTERED]
+    places = [nfc(path.relative_to(folder).as_posix()) for path in visible(folder, "*") if path.is_dir() and path.name != UNSORTED]
+    topics = Topics(places, homes, known, vault.domains or [])
+    moved = []
+    for path in loose:
+        data, _, props, body = source(path)
+        place = topics.find(str(props.get("title") or path.stem), texts(props.get("tags")), texts(props.get("domains")), body)
+        if place and not (folder / place / path.name).exists():
+            written = path.stat()
+            to = folder / place / path.name
+            store.replace(path.relative_to(store.vault).as_posix(), data, data, "", to=to.relative_to(store.vault).as_posix())
+            os.utime(to, ns=(written.st_atime_ns, written.st_mtime_ns))  # 방금 고친 글로 보이지 않게 한다
+            moved.append(f"폴더를 정함: {path.name} → {place}")
+    return moved
 
 
 def collect(folder: Path) -> tuple[dict[str, bytes], dict[str, str]]:
@@ -123,7 +145,7 @@ def collect(folder: Path) -> tuple[dict[str, bytes], dict[str, str]]:
         elif props["authored_by"] == "user" and time.time() - path.stat().st_mtime < QUIET_SECONDS:
             pending[name] = "쓰는 중"
         else:
-            files[f"{topic(path, folder, props.get('tags'))}/{name}"] = safe_copy(props, body, name)
+            files[f"{home(path, folder)}/{name}"] = safe_copy(props, body, name)
     return files, pending
 
 
@@ -239,10 +261,12 @@ def synchronize(store: Store, quartz: Path, push: bool) -> str:
     if not (quartz / "quartz.config.yaml").is_file():
         raise PublishError("Quartz 설정 파일을 찾지 못했습니다")
     folder = publication_folder(store.vault)
+    moved = arrange(store, folder)
     files, pending = collect(folder)
     changed = mirror(quartz, files, pending)
+    result = "\n".join([*moved, report(files, pending)])
     if not push:
-        return f"로컬 사본 {'갱신' if changed else '그대로'} · {report(files, pending)}"
+        return f"로컬 사본 {'갱신' if changed else '그대로'} · {result}"
     state = state_path(store, "version")
     fingerprint = digest(json.dumps([{name: digest(data) for name, data in files.items()}, sorted(pending)], sort_keys=True).encode())
     previous = state.read_text() if state.exists() else None
@@ -259,7 +283,7 @@ def synchronize(store: Store, quartz: Path, push: bool) -> str:
                     raise PublishError("빌드 동기화 중 원고가 변경됐습니다. 다음 주기에 다시 확인합니다")
                 git(checkout, "push", "origin", f"HEAD:{BRANCH}")
     atomic_write(state, fingerprint.encode())
-    return report(files, pending)
+    return result
 
 
 def state_path(store: Store, name: str) -> Path:

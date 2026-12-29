@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import json
-import re
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -19,7 +18,7 @@ from kgclient.pull import State, exclusive
 from kgclient.rules import Document, validate
 from kgclient.server import Server, ServerError
 from kgclient.store import Store, digest
-from kgclient.vault import Note, Vault, name_key, normalize
+from kgclient.vault import Note, Vault, name_key, name_pattern, normalize
 
 # 이 소제목 아래에 글이 있으면 근거로 센다. Vault의 노트 템플릿과 Notion 수집함 템플릿에 있는 이름이다.
 _EXPLAINED = {"내 말로 설명한 정의", "내가 이해한 내용", "내 말로 설명하면"}
@@ -93,7 +92,7 @@ def _goals(vault: Vault, topics: dict[str, Concept]) -> tuple[set[str], list[str
 
 
 def _records(vault: Vault, topics: dict[str, Concept]) -> list[Record]:
-    patterns = {id: [_pattern(name) for name in (found.structure.title, *found.structure.aliases)] for id, found in topics.items()}
+    patterns = {id: [name_pattern(name) for name in (found.structure.title, *found.structure.aliases)] for id, found in topics.items()}
 
     def named(text: str) -> set[str]:
         text = normalize(text)
@@ -122,16 +121,6 @@ def _records(vault: Vault, topics: dict[str, Concept]) -> list[Record]:
             proven = tuple(sorted(about))
             found.append(Record(_day(note), mentioned, proven if explained else (), proven if practiced else (), visible=is_external(doc)))
     return found
-
-
-def _pattern(name: str) -> re.Pattern:
-    """'사가 패턴'과 '사가패턴'은 같은 이름이고, 'AI'는 'main'에 나온 것이 아니다. 한글 뒤에는 조사가 붙을 수 있다."""
-    words = [re.escape(word) for word in re.split(r"[\s_-]+", normalize(name)) if word]
-    if not words:
-        return re.compile("(?!)")
-    before = "(?<![가-힣])" if "가" <= words[0][0] <= "힣" else "(?<![a-z0-9])"
-    after = "(?![a-z0-9])" if words[-1][-1].isascii() else ""
-    return re.compile(before + r"[\s_-]*".join(words) + after)
 
 
 def _origin(doc: Document, kind: str) -> str:

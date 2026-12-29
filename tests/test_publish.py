@@ -169,6 +169,7 @@ def test_site_follows_the_folders_of_the_vault(store, remote, write):
     write("깊은 태그.md", article(extra="tags: [Saga]\n"))
     write("모름.md", article(extra="tags: [개념]\n"))
     push(store)
+    assert (store.vault / "Notes/Publish/msa/태그.md").is_file()  # Obsidian에서도 같은 폴더에 보인다
     assert {name for name in public(remote) if name.endswith(".md")} == {
         "content/index.md",
         "content/msa/saga/보상.md",
