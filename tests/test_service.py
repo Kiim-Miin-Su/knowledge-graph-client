@@ -80,7 +80,7 @@ def test_chat_is_registered_only_when_asked(install, launchd, tmp_path):
     folder = tmp_path / "server 폴더"
     assert install("--server-dir", str(folder), "--chat") == 0
     assert set(launchd.jobs) == {service.SERVER, service.PULL, service.CHAT}
-    assert plist(tmp_path, service.CHAT)["ProgramArguments"][-4:] == ["chat", "write", "--watch", "600"]
+    assert plist(tmp_path, service.CHAT)["ProgramArguments"][-4:] == ["chat", "write", "--watch", "60"]
     assert install("--server-dir", str(folder)) == 0
     assert service.CHAT not in launchd.jobs
 

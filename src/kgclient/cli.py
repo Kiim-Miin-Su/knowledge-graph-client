@@ -129,7 +129,7 @@ def _parser() -> argparse.ArgumentParser:
     action = actions.add_parser("hook", help="두 도구가 직접 실행한다. 질문과 답을 모으고 관련 노트를 알려 준다")
     action.add_argument("--from", dest="tool", choices=sorted(chat.TOOLS), required=True)
     action = actions.add_parser("write", help="한동안 멈춘 대화를 요약해 노트로 저장한다. 그 도구의 사용량을 쓴다")
-    action.add_argument("--idle", type=int, default=30, metavar="분", help="이만큼 멈춘 대화만 정리한다 (기본값: 30)")
+    action.add_argument("--idle", type=int, default=10, metavar="분", help="이만큼 멈춘 대화만 정리한다 (기본값: 10)")
     action.add_argument("--watch", type=int, metavar="초", help="멈출 때까지 이 간격으로 되풀이한다")
     actions.add_parser("status", help="기다리는 대화와 정리한 결과를 보여준다")
     command = commands.add_parser("learning", help="학습 현황을 서버로 보내 화면에서 보고, 코칭의 진행을 남긴다")

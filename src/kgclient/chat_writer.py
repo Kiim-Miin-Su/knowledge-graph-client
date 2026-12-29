@@ -45,7 +45,7 @@ class Outcome:
 Ask = Callable[[str, str], dict]
 
 
-def write(store: Store, idle_minutes: int = 30, ask: Ask | None = None) -> list[Outcome]:
+def write(store: Store, idle_minutes: int = 10, ask: Ask | None = None) -> list[Outcome]:
     ask = ask or summarize
     settings = Settings.load(store)
     busy = chat_files.changed_within(idle_minutes)

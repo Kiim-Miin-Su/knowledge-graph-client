@@ -60,7 +60,7 @@ def install(
     kg = [sys.executable, "-m", "kgclient", "--vault", str(vault), "--state", str(state)]
     commands = {PULL: [*kg, "pull", "--watch", "30"]}
     if chat:
-        commands[CHAT] = [*kg, "chat", "write", "--watch", "600"]
+        commands[CHAT] = [*kg, "chat", "write", "--watch", "60"]
     if learning:
         commands[LEARNING] = [*kg, "learning", "send", "--coach", "--watch", "600"]
     if server_folder:
