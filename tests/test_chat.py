@@ -212,6 +212,22 @@ def test_writes_one_valid_note_and_separates_voices(vault, put, store, say, quie
     assert chat_writer.write(store, 60, ask) == [] and len(ask.calls) == 1
 
 
+def test_a_chat_note_leaves_the_study_form_for_my_words(vault, put, store, say, quiet, ask):
+    form = "### 내가 이해한 내용\n\n> [!abstract] 내 말로 두세 문장\n> \n"
+    put("templates/study.md", note_text("", title="{{title}}", mine=form))
+    conversation(say)
+    quiet()
+    assert [o.action for o in chat_writer.write(store, 60, ask)] == ["새 노트"]
+    path = notes(vault)[0]
+    assert chat_note.section(read(path.read_bytes()), "내 기록") == [*form.split("\n"), ""]
+    path.write_text(path.read_text().replace("> \n", "> 반대 동작으로 되돌린다\n"))
+    say("me", "보상이 실패하면 어떻게 해?")
+    say("ai", "재시도하고, 계속 실패하면 사람이 보도록 남깁니다.")
+    quiet()
+    assert [o.action for o in chat_writer.write(store, 60, ask)] == ["갱신"]
+    assert "> 반대 동작으로 되돌린다\n" in path.read_text()
+
+
 def test_continued_chat_updates_the_same_note_and_keeps_my_words(vault, store, say, quiet, ask):
     conversation(say)
     quiet()

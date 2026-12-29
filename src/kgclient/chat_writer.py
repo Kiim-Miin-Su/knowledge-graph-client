@@ -118,7 +118,7 @@ def _write_one(store: Store, settings: Settings, file: Path, lines: list[Line], 
         store.replace(relative, found[0].data, chat_note.replace(found[0].data, parts), note_id)
     else:
         relative, action = f"{settings.folder}/n-{note_id}.md", "새 노트"
-        store.create(relative, chat_note.new_note(note_id, tool, session, lines, summary, names, settings))
+        store.create(relative, vault.with_form(chat_note.new_note(note_id, tool, session, lines, summary, names, settings)))
     return Outcome(action, session, relative), {"sections": written, "writing": None}
 
 

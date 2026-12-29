@@ -227,7 +227,7 @@ def _save(store: Store, state: State, candidates: list[Candidate], answer: dict,
 
 def _new_note(note_id: str, chosen: Candidate, title: str, why: str, steps: list[str], done_when: str, today: date) -> bytes:
     source, mine, references, suggestion = (f"## {name}" for name in SECTIONS)
-    questions = [f"- 답을 얻지 못한 질문: {chosen.open_questions}개"] if chosen.open_questions else []
+    questions = [f"> - 답을 얻지 못한 질문: {chosen.open_questions}개"] if chosen.open_questions else []
     lines = [
         "---",
         "schema_version: 1",
@@ -245,9 +245,9 @@ def _new_note(note_id: str, chosen: Candidate, title: str, why: str, steps: list
         "---",
         f"# {title}", "",
         source, "",
-        f"{today}에 받은 추천 · {chosen.topic}", "",
-        f"- 프로그램이 센 근거: {chosen.reason}.",
-        f"- 최근 30일에 다룬 횟수: {chosen.mentions}번",
+        f"> [!info] {today}에 받은 추천 · {chosen.topic}",
+        f"> - 프로그램이 센 근거: {chosen.reason}.",
+        f"> - 최근 30일에 다룬 횟수: {chosen.mentions}번",
         *questions, "",
         mine, "",
         references, "", f"- STUDIES [[{chosen.concept.note.path.stem}|{chosen.topic}]]", "",

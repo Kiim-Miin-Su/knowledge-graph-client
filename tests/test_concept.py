@@ -45,6 +45,15 @@ def test_added_concept_is_registered_and_valid(vault, run, listed):
     assert run("check") == 0
 
 
+def test_added_concept_comes_with_the_form_to_explain_it(vault, put, run, listed):
+    form = "### 내 말로 설명한 정의\n\n> [!abstract] 한 문장으로\n> \n"
+    put("templates/knowledge.md", note_text("", title="{{title}}", type_="knowledge", kind="concept", mine=form))
+    assert run("concept", "add", "MSA", "--domain", "Dev", "--apply") == 0
+    note = Vault(vault).concepts[0]
+    assert f"## 내 기록\n{form}\n\n## 참조" in note.data.decode()
+    assert listed()["MSA"]["status"] == "등록" and run("check") == 0
+
+
 @pytest.mark.parametrize(
     "args, reason",
     [

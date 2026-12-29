@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 import pytest
 from conftest import note_text
 
-from kgclient import chat, coach, learning
+from kgclient import chat, chat_note, coach, learning
 from kgclient.chat_writer import SummaryError
 from kgclient.cli import main
 from kgclient.pull import State
@@ -215,6 +215,16 @@ def test_a_pick_becomes_one_valid_note(goals, note, send, run, server, vault):
     assert made.problems == [] and "최근 30일에 2번 다뤘지만" in made.data.decode()
     assert run("check") == 0
     assert send() == [] and send.asked == []  # 같은 주에는 다시 고르지 않고, 달라진 것이 없으면 보내지 않는다
+
+
+def test_a_pick_shows_the_counted_reason_in_a_box(goals, note, send, vault):
+    note("o1", ago(1), title="Outbox")
+    note("o2", ago(2), title="Outbox")
+    send()
+    [made] = [n for n in Vault(vault).notes if coach.is_coaching(n)]
+    box = [f"> [!info] {TODAY}에 받은 추천 · Outbox", "> - 프로그램이 센 근거: 최근 30일에 2번 다뤘지만 직접 해 본 기록이 없습니다.", "> - 최근 30일에 다룬 횟수: 2번"]
+    assert [line for line in chat_note.section(made.doc, "원문") if line] == box
+    assert chat_note.section(made.doc, "내 기록") == [""]  # 글이 생기면 시작한 것으로 세므로 양식을 넣지 않는다
 
 
 def test_progress_is_kept_and_a_finished_coaching_is_practice(goals, note, send, run, server, vault, capsys):

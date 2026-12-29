@@ -39,6 +39,20 @@ def test_apply_twice_keeps_one_note_with_one_id(vault, put, run):
     assert run("check") == 0
 
 
+def test_a_memo_gets_the_form_of_a_memo(vault, put, run, capsys):
+    form = "### 핵심 질문이나 떠오른 생각\n\n> [!question] 한 줄로\n> \n"
+    put("templates/capture.md", note_text("", title="{{title}}", kind="capture", mine=form))
+    put("Notes/Inbox/메모.md", "결제 취소 조건\n")
+    assert run("intake") == 0
+    assert "+### 핵심 질문이나 떠오른 생각" in capsys.readouterr().out
+    assert run("intake", "--apply") == 0
+    first = snapshot(vault)
+    text = first["Notes/Inbox/메모.md"].decode()
+    assert "## 원문\n\n결제 취소 조건\n" in text and f"## 내 기록\n{form}\n\n## 참조" in text
+    assert run("intake", "--apply") == 0 and snapshot(vault) == first
+    assert run("check") == 0
+
+
 def test_user_edit_after_intake_is_kept(vault, put, run):
     path = put("Notes/Inbox/메모.md", "결제 취소 조건\n")
     run("intake", "--apply")

@@ -150,7 +150,7 @@ def apply(vault: Vault, store: Store, state: State, item: Incoming, force: bool 
         if previous and not force:
             raise Hold("Mac에서 지웠거나 Vault 밖으로 옮긴 노트입니다")
         relative = f"{ROOT}/{INBOX}/n-{item.note_id}.md"
-        store.create(relative, source.new_note(item))
+        store.create(relative, vault.with_form(source.new_note(item)))
         state.save_applied(item.note_id, received, title)
         return Outcome("새 노트", item.note_id, relative)
 

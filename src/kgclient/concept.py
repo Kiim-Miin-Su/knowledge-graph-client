@@ -151,7 +151,7 @@ def objections(vault: Vault, known: list[Concept], note_id: str, wanted: Structu
 
 
 def new_note(note_id: str, wanted: Structure, parent: Concept | None) -> bytes:
-    """빈 소제목은 검색에 걸리므로 넣지 않는다. 설명을 쓸 때 템플릿의 소제목을 쓴다."""
+    """`내 기록`은 비워 둔다. 설명을 적을 양식은 저장할 때 Vault.with_form이 넣는다."""
     source, mine, references, suggestion = (f"## {name}" for name in SECTIONS)
     above = ["", f"- PART_OF [[{parent.note.path.stem}|{parent.structure.title}]]"] if parent else []
     lines = [
@@ -193,7 +193,7 @@ def add(
     reasons = objections(vault, known, note_id, wanted)
     if reasons:
         raise ConceptError("\n".join(reasons))
-    data = new_note(note_id, wanted, above)
+    data = vault.with_form(new_note(note_id, wanted, above))
     if apply:
         store.create(f"{FOLDER}/n-{note_id}.md", data)
         registry.register(note_id, wanted)

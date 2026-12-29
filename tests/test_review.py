@@ -13,9 +13,9 @@ from kgclient.propose import Link
 from kgclient.propose import propose as propose_links
 from kgclient.pull import State
 from kgclient.review import Choice, Repair, ReviewError
-from kgclient.rules import read
+from kgclient.rules import read, validate
 from kgclient.store import Store, StoreError
-from kgclient.vault import Vault
+from kgclient.vault import Vault, own_headings
 
 MEMO = "Notes/Inbox/n-memo.md"
 SOURCE = "주문 실패 때 재고를 되돌렸다.\n\n    들여쓴 코드  \n본문 링크 [[없는 노트]]"
@@ -331,6 +331,40 @@ def test_visible_memo_without_a_form(notes, old, vault, look, store):
     store.restore("Notes/Study/재고 메모.md")
     run(vault, store, "intake", "--apply")
     assert read((vault / path).read_bytes()).props["id"] == doc.props["id"]  # 되돌렸다 다시 정리해도 같은 노트다
+
+
+FORMS = {"study": "### 오늘의 질문\n\n> [!question] 무엇이 궁금했나\n> \n", "capture": "### 떠오른 생각\n\n- [ ] \n"}
+
+
+@pytest.fixture
+def forms(old):
+    for kind, form in FORMS.items():
+        old(f"templates/{kind}.md", note_text("", title="{{title}}", kind=kind, mine=form))
+
+
+def test_deciding_the_kind_brings_its_form(notes, forms, old, vault, pick):
+    old(MEMO, memo(mine=FORMS["capture"]))
+    assert actions(pick(Choice(kind="study"))) == ["반영"]
+    assert (vault / MEMO).read_text(encoding="utf-8") == memo(kind="study", mine=FORMS["study"])
+
+
+def test_only_deciding_the_kind_brings_a_form_and_my_words_stay(notes, forms, old, vault, pick):
+    old(MEMO, memo(mine=""))
+    assert actions(pick(Choice(domains=("Dev",)))) == ["반영"]
+    assert (vault / MEMO).read_text(encoding="utf-8") == memo(mine="").replace("domains: []", 'domains: ["Dev"]')
+    old(MEMO, memo())
+    assert actions(pick(Choice(kind="study"))) == ["반영"]
+    assert (vault / MEMO).read_text(encoding="utf-8") == memo(kind="study")
+
+
+def test_a_memo_without_a_form_gets_the_form_of_the_kind_i_picked(notes, forms, old, vault, look, store):
+    for name, choice, heading in (("가", Choice(form=True), "떠오른 생각"), ("나", Choice(form=True, kind="study"), "오늘의 질문")):
+        path = f"Notes/Inbox/{name}.md"
+        old(path, f'---\nai: "external"\n---\n재고를 되돌렸다 {name}\n')
+        found = next(note for note in look()["notes"] if note["note_id"] == path)
+        review.apply(store, path, "", found["version"], choice, Choice(), True)
+        doc = read((vault / path).read_bytes())
+        assert [h.text for h in own_headings(doc)] == [heading] and validate(doc) == []
 
 
 def test_says_that_a_memo_without_a_form_cannot_remember_a_rejection(notes, old, look, store):

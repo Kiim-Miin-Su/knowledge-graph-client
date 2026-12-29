@@ -351,6 +351,26 @@ def test_note_received_before_the_headings_were_left_out_is_still_updated(vault,
     assert "고친 답" in text and "### 왜 남기나" not in text
 
 
+def test_a_new_note_comes_with_the_form_of_its_kind(vault, server, sync):
+    form = "### 오늘의 질문\n\n> [!question] 무엇이 궁금했나\n> \n"
+    (vault / "templates").mkdir()
+    (vault / "templates/study.md").write_text(
+        f"---\ntype: record\nkind: study\n---\n# {{{{title}}}}\n\n## 원문\n\n## 내 기록\n\n{form}\n## 참조\n\n## AI 제안\n", encoding="utf-8"
+    )
+    server.add(replace(MEMO, record_type="학습"), replace(MEMO, note_id="a2", source_id="notion:p2"))
+    assert sync() == ["새 노트", "새 노트"]
+    assert f"## 내 기록\n\n{form}\n## 참조" in (vault / PATH).read_text(encoding="utf-8")
+    assert "## 내 기록\n\n## 참조" in (vault / "Notes/Inbox/n-a2.md").read_text(encoding="utf-8")  # 종류를 고르지 않은 메모
+    edit(vault, "> \n", "> READY에서 취소할 수 있는가\n")
+    server.add(replace(MEMO, record_type="학습", revision=2, text="READY와 PAID에서 가능한가?"))
+    assert sync() == ["갱신"]
+    text = (vault / PATH).read_text(encoding="utf-8")
+    assert "> READY에서 취소할 수 있는가\n" in text and "READY와 PAID에서 가능한가?" in text
+    checked = Vault(vault)
+    checked.check()
+    assert [note.problems for note in checked.notes] == [[], []]
+
+
 @pytest.mark.parametrize(
     "record_type, kind",
     [("학습", "study"), ("설계 결정", "decision"), ("문제 해결", "troubleshooting"), ("", "capture"), ("새 유형", "capture")],

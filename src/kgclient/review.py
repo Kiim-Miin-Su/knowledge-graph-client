@@ -132,7 +132,7 @@ def fingerprint(note: Note) -> str:
 
 
 def _mine(doc: Document) -> list[list[str]]:
-    """사용자의 글. 프로그램과 AI는 이 구역을 바꾸지 않는다."""
+    """사용자의 글. 프로그램과 AI는 여기 적은 글을 바꾸지 않는다."""
     return [[line for i, line in enumerate(doc.body) if doc.section_at(i) == name] for name in ("원문", "내 기록")]
 
 
@@ -310,6 +310,7 @@ class _Edit:
         elif accept.form or reject.form:
             self._results.append(Result(SAME, "양식", "이미 양식이 있습니다"))
         mine = None if note.is_draft else (note.doc.title, _mine(note.doc))
+        kind = note.doc.props.get("kind")
         for domain in accept.domains:
             self._try(f"대분류 {domain}", self._domain, domain)
         if accept.kind:
@@ -325,6 +326,8 @@ class _Edit:
                 self._try(f"링크 {repair.link} → {self._title(repair.target_id)}", self._repair, judge, repair)
             if mine != (note.doc.title, _mine(note.doc)) or (note.data != self._before and validate(note.doc)):
                 raise ReviewError("고른 것을 적으면 노트의 구역이 깨져 저장하지 않았습니다")
+        if note.doc.props.get("kind") != kind:  # 종류를 정했다. 적은 글이 없는 `내 기록`에는 그 종류의 양식을 넣는다
+            self._write(self._vault.with_form(note.data))
         if accept.move:
             self._try("위치", self._move)
         self._save()
@@ -362,7 +365,7 @@ class _Edit:
         result = convert(note.data, note_id if note_id and note_id not in self._vault.by_id else str(uuid.uuid4()))
         if result.data is None:
             raise ReviewError(result.problems[0].message if result.problems else "양식을 입힐 수 없는 메모입니다")
-        self._write(result.data)
+        self._write(self._vault.with_form(result.data))
         self._results.append(Result(DONE, "양식"))
 
     def _domain(self, domain: str) -> str:

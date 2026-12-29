@@ -10,7 +10,7 @@ from functools import cached_property
 from pathlib import Path
 
 from kgclient import markdown
-from kgclient.rules import ERROR, WARNING, Document, Problem, read, validate
+from kgclient.rules import ERROR, SECTIONS, WARNING, Document, Problem, read, validate
 
 ROOT = "Notes"
 INBOX = "Inbox"
@@ -237,6 +237,32 @@ class Vault:
         """이 노트의 템플릿에 처음부터 있던 줄. 노트에 남아 있어도 내가 적은 글이 아니다."""
         return {line.strip() for template in self._templates.get(_kind(doc), ()) for line in template.body}
 
+    def with_form(self, data: bytes) -> bytes:
+        """`내 기록`에 적은 글도 이 종류의 소제목도 없으면 템플릿의 양식을 넣는다. 그 밖에는 받은 그대로 돌려준다.
+
+        종류를 바꾼 노트에 남은 예전 종류의 빈 양식도 이때 새 종류의 양식으로 바뀐다.
+        """
+        doc = read(data)
+        templates = [] if validate(doc) else self._templates.get(_kind(doc), [])
+        if len(templates) != 1 or [h.text for h in templates[0].headings if h.level == 2] != SECTIONS:
+            return data
+        (start, end), (first, last) = _mine(doc), _mine(templates[0])
+        form = templates[0].body[first:last]
+        given = {line.strip() for found in self._templates.values() for template in found for line in template.body}
+        known = {h.text for h in own_headings(templates[0])}
+        if (
+            not any(line.strip() for line in form)
+            or any(markdown.written(line, given) for line in doc.body[start:end])
+            or any(h.text in known for h in own_headings(doc))
+        ):
+            return data
+        lines = data.decode("utf-8").split("\n")
+        end_of_line = "\r" if lines[0].endswith("\r") else ""
+        at = doc.body_line - 1
+        lines[at + start : at + end] = [line + end_of_line for line in form]
+        result = "\n".join(lines).encode("utf-8")
+        return data if validate(read(result)) else result
+
     def related(self, note: Note, section: str = "참조") -> list[tuple[str, Note | None]]:
         """한 구역에 적은 (관계, 대상). 대상을 하나로 정할 수 없으면 None이다."""
         found = []
@@ -385,6 +411,12 @@ class Vault:
 
 def _kind(doc: Document) -> tuple:
     return doc.props.get("type"), doc.props.get("kind")
+
+
+def _mine(doc: Document) -> tuple[int, int]:
+    """'내 기록'의 제목 다음 줄부터 '참조' 앞까지. 구역 네 개가 순서대로 있는 글에만 쓴다."""
+    mine, references = [h for h in doc.headings if h.level == 2][1:3]
+    return (mine.line if mine.underline is None else mine.underline) + 1, references.line
 
 
 def own_headings(doc: Document) -> list[markdown.Heading]:

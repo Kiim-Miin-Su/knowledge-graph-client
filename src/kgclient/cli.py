@@ -17,7 +17,7 @@ from kgclient import chat, chat_files, chat_writer, coach, concept, learning, pr
 from kgclient.coach import CoachError
 from kgclient.concept import ConceptError, Registry
 from kgclient.index import Index
-from kgclient.intake import convert
+from kgclient.intake import Conversion, convert
 from kgclient.propose import ProposeError
 from kgclient.pull import Hold, State, apply, exclusive, pull
 from kgclient.rules import ERROR, WARNING, Problem
@@ -210,6 +210,8 @@ def intake(vault: Vault, store: Store, apply: bool) -> int:
             previous = store.previous_id(note.relative, note.data)
             note_id = previous if previous and previous not in vault.by_id else str(uuid.uuid4())
         result = convert(note.data, note_id)
+        if result.data is not None:
+            result = Conversion(vault.with_form(result.data))
         problems = result.problems
         if result.data is not None and apply:
             try:

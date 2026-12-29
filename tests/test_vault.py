@@ -158,3 +158,41 @@ def test_concept_has_one_parent(vault, put):
     assert problems(vault, "Notes/n-a3.md") == []
     put("Notes/n-a3.md", concept("a3", "Saga", references="- PART_OF [[n-a1]]\n- PART_OF [[n-a2]]"))
     assert problems(vault, "Notes/n-a3.md") == [("PARENTS", "주의")]
+
+
+FORM = "### 오늘의 질문\n\n> [!question] 무엇이 궁금했나\n> \n\n### 다음에 확인할 문제\n\n- [ ] \n"
+OTHER_FORM = "### 떠오른 생각\n\n- [ ] \n"
+
+
+@pytest.fixture
+def forms(vault, put):
+    put("templates/study.md", note_text("", title="{{title}}", mine=FORM))
+    put("templates/capture.md", note_text("", title="{{title}}", kind="capture", mine=OTHER_FORM))
+    return Vault(vault)
+
+
+def test_an_empty_part_gets_the_form_of_its_kind(forms):
+    filled = forms.with_form(note_text("a1").encode())
+    assert filled.decode() == note_text("a1", mine=FORM)
+    assert forms.with_form(filled) == filled
+    windows = note_text("a1").replace("\n", "\r\n").encode()
+    assert forms.with_form(windows).decode() == note_text("a1", mine=FORM).replace("\n", "\r\n")
+
+
+def test_the_blank_form_of_another_kind_is_replaced(forms):
+    assert forms.with_form(note_text("a1", mine=OTHER_FORM).encode()).decode() == note_text("a1", mine=FORM)
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        note_text("a1", mine="내가 쓴 글"),
+        note_text("a1", mine=OTHER_FORM.replace("- [ ] ", "- [ ] 재시도 횟수 확인")),
+        note_text("a1", mine="### 오늘의 질문\n"),  # 내가 줄여 둔 양식
+        note_text("a1", kind="question"),  # 템플릿이 없는 종류
+        note_text("a1", kind="question").replace("kind: question", "kind: [study, x]"),
+        "양식이 없는 메모\n",
+    ],
+)
+def test_the_form_never_replaces_what_i_wrote_or_trimmed(forms, note):
+    assert forms.with_form(note.encode()) == note.encode()
