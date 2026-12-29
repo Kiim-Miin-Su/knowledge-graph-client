@@ -120,13 +120,15 @@ def sections(tool: str, lines: list[Line], summary: dict, notes: list[tuple[str,
         if rows:
             source += [f"### {heading}", "", *rows]
     suggestion = [""]
+    explained = [point(text) for text in summary["explained"][:_ITEMS] if text.strip()]
+    if explained:
+        suggestion += ["> [!abstract] AI가 설명한 것 (내가 확인하기 전)", *(f"> {row}" for row in explained), ""]
     linked = [
         f"[[{notes[item['note'] - 1][0]}|{_link_text(notes[item['note'] - 1][1])}]]: {one_line(item['text'])}"
         for item in summary["additions"]
         if 1 <= item["note"] <= len(notes)
     ]
     for heading, rows in (
-        ("AI가 설명한 것 (내가 확인하기 전)", [point(text) for text in summary["explained"][:_ITEMS]]),
         ("답을 얻지 못한 질문", quoted(summary["unanswered"])),
         ("다음에 할 것", [f"- [ ] {one_line(text)}" for text in summary["next"][:_ITEMS]]),
         ("기존 노트에 보탤 것", [f"- {text}" for text in linked[:_ITEMS]]),

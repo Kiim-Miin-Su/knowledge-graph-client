@@ -203,6 +203,7 @@ def test_writes_one_valid_note_and_separates_voices(vault, put, store, say, quie
     assert source.strip().startswith("> [!info] Claude Code 대화 · ")
     assert "".join(chat_note.section(doc, "내 기록")).strip() == ""
     suggestion = "\n".join(chat_note.section(doc, "AI 제안"))
+    assert "> [!abstract] AI가 설명한 것 (내가 확인하기 전)\n> - 보상 트랜잭션은" in suggestion
     assert "- [ ] 재시도 횟수 정하기" in suggestion
     assert "반대 동작으로" in suggestion and "[[n-a1|재고 되돌리기]]" in suggestion and "없는 노트" not in suggestion
     vault_now = Vault(vault)
