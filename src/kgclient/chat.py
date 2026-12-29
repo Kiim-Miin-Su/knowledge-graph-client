@@ -18,7 +18,7 @@ from kgclient.pull import State
 from kgclient.search import excerpt, named_in
 from kgclient.secrets import mask
 from kgclient.store import Store
-from kgclient.vault import Vault
+from kgclient.vault import ROOT, Vault
 
 TOOLS = {"claude": "Claude Code", "codex": "Codex"}
 OFF = "#기록안함"
@@ -45,7 +45,7 @@ _ASKED = re.compile(
 
 @dataclass(frozen=True)
 class Settings:
-    folder: str = "Local/Chats"
+    folder: str = f"{ROOT}/Chats"
     ai: str = "off"
     exclude: tuple[str, ...] = ()
     related: bool = True
@@ -59,8 +59,8 @@ class Settings:
             return cls()
         value = json.loads(file.read_text(encoding="utf-8"))
         settings = cls(**{**value, "exclude": tuple(value.get("exclude", ()))})
-        if settings.folder.split("/")[0] not in ("Local", "Sync") or ".." in settings.folder.split("/"):
-            raise ValueError("chat.json의 folder는 Local/ 또는 Sync/ 아래여야 합니다")
+        if settings.folder.split("/")[0] != ROOT or ".." in settings.folder.split("/"):
+            raise ValueError(f"chat.json의 folder는 {ROOT}/ 아래여야 합니다")
         if settings.ai not in ("off", "local", "external"):
             raise ValueError("chat.json의 ai는 off, local, external 중 하나여야 합니다")
         return settings

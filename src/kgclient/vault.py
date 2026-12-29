@@ -12,7 +12,7 @@ from pathlib import Path
 from kgclient import markdown
 from kgclient.rules import ERROR, WARNING, Document, Problem, read, validate
 
-ROOTS = ("Local", "Sync")
+ROOT = "Notes"
 INBOX = "Inbox"
 TEMPLATES = "templates"
 DOMAINS = f"{TEMPLATES}/domains.md"  # 대분류로 쓸 값을 한 줄에 하나씩 적은 목록
@@ -97,8 +97,8 @@ def name_key(text: str) -> str:
 
 def vault_root(folder: Path) -> Path:
     root = folder.expanduser().resolve()
-    if not any((root / name).is_dir() for name in ROOTS):
-        raise VaultError(f"{root} 안에 Local 또는 Sync 폴더가 없습니다")
+    if not (root / ROOT).is_dir():
+        raise VaultError(f"{root} 안에 {ROOT} 폴더가 없습니다")
     return root
 
 
@@ -119,7 +119,7 @@ def walk(root: Path) -> list[str]:
 
 
 def is_note(relative: str) -> bool:
-    return relative.split("/", 1)[0] in ROOTS and "/" in relative and relative.endswith(".md")
+    return relative.startswith(f"{ROOT}/") and relative.endswith(".md")
 
 
 class Names:

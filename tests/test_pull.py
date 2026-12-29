@@ -14,7 +14,7 @@ from kgclient.store import Store
 from kgclient.vault import Vault
 
 MEMO = Incoming("a1", 1, "notion:p1", "https://example.com/p1", "결제 취소", "READY에서 가능한가?", ("Dev",))
-PATH = "Sync/Inbox/n-a1.md"
+PATH = "Notes/Inbox/n-a1.md"
 
 
 class FakeServer:
@@ -140,26 +140,21 @@ def test_note_deleted_on_mac_is_not_recreated(vault, server, sync):
     assert notes(vault) == []
 
 
-@pytest.mark.parametrize("excluded", ["move", "property"])
-def test_excluded_note_is_not_updated(vault, server, sync, excluded):
+def test_excluded_note_is_not_updated(vault, server, sync):
     server.add(MEMO)
     sync()
     path = vault / PATH
-    if excluded == "move":
-        path = path.rename(vault / "Local/Study/n-a1.md")
-    else:
-        edit(vault, 'ai: "external"\n', 'ai: "external"\nsync: false\n')
+    edit(vault, 'ai: "external"\n', 'ai: "external"\nsync: false\n')
     before = path.read_bytes()
     server.add(replace(MEMO, revision=2, text="고침"))
     assert sync() == ["보류"]
     assert path.read_bytes() == before
 
 
-@pytest.mark.parametrize("moved", ["Sync/Study/n-a1.md", "Sync/Study/결제 취소.md"])
-def test_note_moved_inside_sync_is_updated_in_place(vault, server, sync, moved):
+@pytest.mark.parametrize("moved", ["Notes/Study/n-a1.md", "Notes/Study/결제 취소.md"])
+def test_moved_note_is_updated_in_place(vault, server, sync, moved):
     server.add(MEMO)
     sync()
-    (vault / "Sync/Study").mkdir()
     (vault / PATH).rename(vault / moved)
     server.add(replace(MEMO, revision=2, text="고침"))
     assert sync() == ["갱신"]

@@ -17,9 +17,9 @@ from kgclient.index import is_external
 from kgclient.pull import State
 from kgclient.rules import SECTIONS, Document, read, validate
 from kgclient.store import Store
-from kgclient.vault import Note, Vault
+from kgclient.vault import ROOT, Note, Vault
 
-FOLDER = "Local/Coaching"
+FOLDER = f"{ROOT}/Coaching"
 PROPOSED, STARTED, DONE, SKIPPED, MISSED = "PROPOSED", "STARTED", "DONE", "SKIPPED", "MISSED"
 STATUS = {PROPOSED: "시작 전", STARTED: "진행 중", DONE: "끝냄", SKIPPED: "건너뜀", MISSED: "시작 안 함"}
 WORKED = "WORKED"

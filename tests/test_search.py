@@ -18,7 +18,7 @@ def store(vault, tmp_path):
 
 @pytest.fixture
 def add(put):
-    def write(note_id, title, source="", *, folder="Sync/Study", ai="external", **options):
+    def write(note_id, title, source="", *, folder="Notes/Study", ai="external", **options):
         text = note_text(note_id, title=title, source=source, **options).replace('ai: "off"', f'ai: "{ai}"')
         return put(f"{folder}/n-{note_id}.md", text)
 
@@ -96,28 +96,28 @@ def test_suggested_links_are_not_connections(add, find, vault):
 
 def test_only_allowed_notes_reach_ai(add, put, find):
     add("open", "결제 공개")
-    add("local", "결제 로컬", folder="Local/Study")
+    add("local", "결제 로컬", folder="Notes/Study")
     add("off", "결제 숨김", ai="off")
     add("mac", "결제 로컬 모델", ai="local")
     path = add("excluded", "결제 제외")
     path.write_text(path.read_text().replace("---\n#", "sync: false\n---\n#"))
-    put("Sync/Inbox/메모.md", "결제 초안\n")
-    put("Sync/Study/깨짐.md", '---\nai: "external"\nai: "external"\n---\n# 결제 깨짐\n')
-    add("local-off", "결제 로컬 숨김", folder="Local/Study", ai="off")
+    put("Notes/Inbox/메모.md", "결제 초안\n")
+    put("Notes/Study/깨짐.md", '---\nai: "external"\nai: "external"\n---\n# 결제 깨짐\n')
+    add("local-off", "결제 로컬 숨김", folder="Notes/Study", ai="off")
     assert sorted(find("결제", external=True)) == ["excluded", "local", "open"]
     assert len(find("결제")) == 8
 
 
-def test_hidden_local_note_is_not_a_path(add, find):
+def test_hidden_note_is_not_a_path(add, find):
     add("a", "결제 취소", mine="[[n-b]]")
-    add("b", "숨김", folder="Local/Study", ai="off", mine="[[n-c]]")
-    add("c", "셋째", folder="Local/Study")
+    add("b", "숨김", folder="Notes/Study", ai="off", mine="[[n-c]]")
+    add("c", "셋째", folder="Notes/Study")
     assert find("결제", external=True) == ["a"]
     assert find("결제") == ["a", "b", "c"]
 
 
 def test_index_from_an_older_rule_is_rebuilt(add, store):
-    add("a", "결제", folder="Local/Study")
+    add("a", "결제", folder="Notes/Study")
     with Index(store) as index:
         search(index, "결제", 5)
         index.db.execute("UPDATE note SET external = 0")
@@ -129,7 +129,7 @@ def test_index_from_an_older_rule_is_rebuilt(add, store):
 
 def test_memo_from_the_phone_is_visible_to_ai(put, find):
     memo = Incoming("p1", 1, "notion:1", "https://example.com/1", "결제 메모", "READY", ())
-    put("Sync/Inbox/n-p1.md", new_note(memo))
+    put("Notes/Inbox/n-p1.md", new_note(memo))
     assert find("결제", external=True) == ["p1"]
 
 
@@ -172,7 +172,7 @@ def test_another_vault_does_not_see_old_notes(add, find, tmp_path):
     add("a", "결제 취소")
     assert find("결제") == ["a"]
     other = tmp_path / "other"
-    (other / "Sync").mkdir(parents=True)
+    (other / "Notes").mkdir(parents=True)
     with Index(Store(tmp_path / "state", other.resolve())) as index:
         assert search(index, "결제", 10) == []
 
@@ -184,7 +184,7 @@ def test_command_shows_where_and_why(add, vault, tmp_path, capsys):
     assert main([*command, "결제", "취소"]) == 0
     shown = capsys.readouterr().out
     assert "원문: READY에서만 된다" in shown
-    assert "Sync/Study/n-a.md:15" in shown
+    assert "Notes/Study/n-a.md:15" in shown
     assert "연결: 결제 취소 > STUDIES > 이 노트" in shown
     assert main([*command, "--ai", "전이"]) == 0
     assert "찾은 노트가 없습니다" in capsys.readouterr().out

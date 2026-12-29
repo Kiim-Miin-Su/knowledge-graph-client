@@ -11,7 +11,7 @@ from kgclient import source
 from kgclient.rules import check_structure
 from kgclient.server import CursorExpired, Incoming, Server
 from kgclient.store import Store, StoreError
-from kgclient.vault import INBOX, Note, Vault
+from kgclient.vault import INBOX, ROOT, Note, Vault
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS checkpoint (vault TEXT, server TEXT, cursor TEXT NOT NULL, PRIMARY KEY (vault, server));
@@ -149,14 +149,14 @@ def apply(vault: Vault, store: Store, state: State, item: Incoming, force: bool 
     if note is None:
         if previous and not force:
             raise Hold("Mac에서 지웠거나 Vault 밖으로 옮긴 노트입니다")
-        relative = f"Sync/{INBOX}/n-{item.note_id}.md"
+        relative = f"{ROOT}/{INBOX}/n-{item.note_id}.md"
         store.create(relative, source.new_note(item))
         state.save_applied(item.note_id, received, title)
         return Outcome("새 노트", item.note_id, relative)
 
     if check_structure(note.doc):
         raise Hold(f"노트의 구역이 깨져 있습니다. kg check로 확인해 주세요: {note.relative}")
-    if not force and (note.relative.startswith("Local/") or note.doc.props.get("sync") is False):
+    if not force and note.doc.props.get("sync") is False:
         raise Hold(f"동기화에서 제외한 노트입니다: {note.relative}")
     current = source.fingerprint(source.source_lines(note.doc))
     if not force and current != received and (previous is None or current != previous[0]):

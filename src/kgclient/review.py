@@ -20,7 +20,7 @@ from kgclient.propose import HELD, SAME, Held, Judge, Link, Result, Same, candid
 from kgclient.pull import State, exclusive
 from kgclient.rules import KINDS, Document, check_structure, read, validate
 from kgclient.store import Store, digest
-from kgclient.vault import DOMAINS, RELATIONS, Note, Vault, own_headings, relation_at, type_problem
+from kgclient.vault import DOMAINS, RELATIONS, ROOT, Note, Vault, own_headings, relation_at, type_problem
 
 DONE, REJECTED = "반영", "거절"
 LIMIT = 5
@@ -181,9 +181,9 @@ def _missing(vault: Vault, registry: Registry, note: Note, known: Concept | None
 
 
 def _folder(note: Note) -> str | None:
-    """같은 보관 범위 안의 종류별 폴더. Local과 Sync 사이로는 옮기지 않는다."""
+    """종류별 폴더."""
     name = _FOLDERS.get(str(note.doc.props.get("kind")))
-    return f"{note.relative.split('/')[0]}/{name}" if name else None
+    return f"{ROOT}/{name}" if name else None
 
 
 def _blanks(doc: Document) -> list[str]:

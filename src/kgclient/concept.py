@@ -12,9 +12,9 @@ from dataclasses import dataclass, replace
 from kgclient.index import is_external
 from kgclient.rules import SECTIONS, read, validate
 from kgclient.store import Store
-from kgclient.vault import DOMAINS, Note, Vault, name_key, reaches
+from kgclient.vault import DOMAINS, ROOT, Note, Vault, name_key, reaches
 
-FOLDER = "Sync/Concepts"
+FOLDER = f"{ROOT}/Concepts"
 REGISTERED, CHANGED, UNREGISTERED = "등록", "바뀜", "미등록"
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS registered (vault TEXT, id TEXT, structure TEXT NOT NULL, PRIMARY KEY (vault, id));

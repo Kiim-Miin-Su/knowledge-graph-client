@@ -18,14 +18,14 @@ from kgclient.store import Store  # noqa: E402
 
 @pytest.fixture
 def notes(put):
-    def write(note_id, title, ai="external", folder="Sync/Study", source="READY에서만 된다"):
+    def write(note_id, title, ai="external", folder="Notes/Study", source="READY에서만 된다"):
         text = note_text(note_id, title=title, source=source).replace('ai: "off"', f'ai: "{ai}"')
         return put(f"{folder}/n-{note_id}.md", text)
 
     write("a", "결제 취소")
     write("hidden", "결제 비밀", ai="off")
-    write("local", "결제 로컬", ai="off", folder="Local/Study")
-    write("mine", "정산 순서", folder="Local/Study")
+    write("local", "결제 로컬", ai="off", folder="Notes/Study")
+    write("mine", "정산 순서", folder="Notes/Study")
     return write
 
 
@@ -57,7 +57,7 @@ def test_ai_app_can_search_and_read_allowed_notes(notes, vault, tmp_path):
     assert [result["note_id"] for result in results] == ["a"]
     assert results[0]["passages"][0]["text"] == "READY에서만 된다"
     assert note.structured_content["markdown"].startswith("---\n")
-    assert mine.structured_content["path"] == "Local/Study/n-mine.md"
+    assert mine.structured_content["path"] == "Notes/Study/n-mine.md"
 
 
 def test_hidden_and_missing_notes_look_the_same(notes, vault, tmp_path):
@@ -69,8 +69,8 @@ def test_hidden_and_missing_notes_look_the_same(notes, vault, tmp_path):
 
 
 def test_ai_app_can_propose_only_when_allowed(notes, put, vault, tmp_path):
-    put("Sync/n-k1.md", note_text("k1", title="보상 트랜잭션", type_="knowledge", kind="concept", ai="external"))
-    put("Sync/n-k2.md", note_text("k2", title="숨긴 개념", type_="knowledge", kind="concept"))
+    put("Notes/n-k1.md", note_text("k1", title="보상 트랜잭션", type_="knowledge", kind="concept", ai="external"))
+    put("Notes/n-k2.md", note_text("k2", title="숨긴 개념", type_="knowledge", kind="concept"))
     state = tmp_path / "state"
     server = build(Store(state, vault.resolve()), propose=True)
     link = {"relation": "APPLIES", "target_id": "k1", "evidence": "READY에서만"}
@@ -89,12 +89,12 @@ def test_ai_app_can_propose_only_when_allowed(notes, put, vault, tmp_path):
     _, (listed, done) = call(server, ("list_concepts", {}), ("propose_links", {"note_id": "a", "links": [link]}))
     assert [item["id"] for item in listed.structured_content["concepts"]] == ["k1"]
     assert done.structured_content["results"][0]["action"] == "제안"
-    assert "- APPLIES [[n-k1|보상 트랜잭션]]" in (vault / "Sync/Study/n-a.md").read_text(encoding="utf-8")
+    assert "- APPLIES [[n-k1|보상 트랜잭션]]" in (vault / "Notes/Study/n-a.md").read_text(encoding="utf-8")
 
 
 def test_ai_app_applies_only_what_the_user_picked(notes, put, vault, tmp_path):
     put("templates/domains.md", "- Dev\n- AI\n")
-    put("Sync/Inbox/n-memo.md", note_text("memo", title="결제 재시도", kind="capture", source="재고를 되돌렸다", ai="external"))
+    put("Notes/Inbox/n-memo.md", note_text("memo", title="결제 재시도", kind="capture", source="재고를 되돌렸다", ai="external"))
     for path in vault.rglob("*.md"):
         os.utime(path, (time.time() - 3600,) * 2)
     server = build(Store(tmp_path / "state", vault.resolve()))
@@ -110,7 +110,7 @@ def test_ai_app_applies_only_what_the_user_picked(notes, put, vault, tmp_path):
     assert refused.is_error and late.is_error  # 제목이 다르거나, 읽은 뒤에 바뀐 노트
     answer = done.structured_content
     assert [result["action"] for result in answer["results"]] == ["반영"] * 3 and answer["finished"]
-    assert answer["undo"] == "kg restore 'Sync/Study/n-memo.md'"
+    assert answer["undo"] == "kg restore 'Notes/Study/n-memo.md'"
     assert [note["note_id"] for note in rest.structured_content["notes"]] == ["mine"]
 
 
@@ -118,7 +118,7 @@ def test_ai_app_records_only_the_answer_about_a_visible_coaching(put, vault, tmp
     def coaching(note_id, ai):
         advice = "\n### 고른 이유\n\n이유\n\n### 할 일\n\n1. 하나\n2. 둘\n\n### 끝나는 기준\n\n기준\n"
         text = note_text(note_id, title=f"코칭 {note_id}").replace('ai: "off"', f'ai: "{ai}"\ncreated_on: "2026-01-02"\nsource_id: "coach:claude:2026-01-02"')
-        return put(f"Local/Coaching/n-{note_id}.md", text + advice)
+        return put(f"Notes/Coaching/n-{note_id}.md", text + advice)
 
     path = coaching("k1", "external")
     server = build(Store(tmp_path / "state", vault.resolve()))

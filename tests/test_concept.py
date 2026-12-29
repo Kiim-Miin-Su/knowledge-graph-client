@@ -41,7 +41,7 @@ def test_added_concept_is_registered_and_valid(vault, run, listed):
     found = listed("--ai")
     saga = found["Saga (분산 트랜잭션)"]
     assert (saga["parent"], saga["domains"], saga["status"]) == (found["MSA"]["id"], ["Dev"], "등록")
-    assert saga["path"] == f"Sync/Concepts/n-{saga['id']}.md"
+    assert saga["path"] == f"Notes/Concepts/n-{saga['id']}.md"
     assert run("check") == 0
 
 
@@ -65,8 +65,8 @@ def test_concept_that_breaks_the_structure_is_not_made(vault, put, run, capsys, 
 
 
 def test_concept_made_by_hand_waits_until_registered(vault, put, run, listed, capsys):
-    put("Sync/Concepts/n-a1.md", concept("a1", "MSA"))
-    put("Sync/Concepts/n-a2.md", concept("a2", "Saga", references="- PART_OF [[n-a1|MSA]]"))
+    put("Notes/Concepts/n-a1.md", concept("a1", "MSA"))
+    put("Notes/Concepts/n-a2.md", concept("a2", "Saga", references="- PART_OF [[n-a1|MSA]]"))
     assert {item["status"] for item in listed().values()} == {"미등록"}
     capsys.readouterr()
     assert run("check", "--json") == 0
@@ -80,24 +80,24 @@ def test_concept_made_by_hand_waits_until_registered(vault, put, run, listed, ca
 
 
 def test_only_a_changed_structure_needs_registering_again(vault, put, run, listed):
-    put("Sync/Concepts/n-a1.md", concept("a1", "MSA"))
+    put("Notes/Concepts/n-a1.md", concept("a1", "MSA"))
     run("concept", "register", "--apply")
-    put("Sync/Concepts/n-a1.md", concept("a1", "MSA", mine="### 내 말로 설명한 정의\n서비스를 나눈다"))
+    put("Notes/Concepts/n-a1.md", concept("a1", "MSA", mine="### 내 말로 설명한 정의\n서비스를 나눈다"))
     assert listed()["MSA"]["status"] == "등록"
-    put("Sync/Concepts/n-a1.md", concept("a1", "MSA", aliases="[마이크로서비스]"))
+    put("Notes/Concepts/n-a1.md", concept("a1", "MSA", aliases="[마이크로서비스]"))
     assert listed()["MSA"]["status"] == "바뀜"
 
 
 def test_concepts_that_point_at_each_other_are_not_registered(vault, put, run, listed):
-    put("Sync/Concepts/n-a1.md", concept("a1", "가", references="- PART_OF [[n-a2]]"))
-    put("Sync/Concepts/n-a2.md", concept("a2", "나", references="- PART_OF [[n-a1]]"))
+    put("Notes/Concepts/n-a1.md", concept("a1", "가", references="- PART_OF [[n-a2]]"))
+    put("Notes/Concepts/n-a2.md", concept("a2", "나", references="- PART_OF [[n-a1]]"))
     assert run("concept", "register", "--apply") == 1
     assert {item["status"] for item in listed().values()} == {"미등록"}
 
 
 def test_ai_list_does_not_mention_hidden_concepts(vault, put, listed):
-    put("Local/n-a1.md", concept("a1", "비밀", ai="off"))
-    put("Sync/n-a2.md", concept("a2", "공개", references="- PART_OF [[n-a1]]"))
+    put("Notes/n-a1.md", concept("a1", "비밀", ai="off"))
+    put("Notes/n-a2.md", concept("a2", "공개", references="- PART_OF [[n-a1]]"))
     assert set(listed()) == {"비밀", "공개"}
     found = listed("--ai")
     assert set(found) == {"공개"} and found["공개"]["parent"] is None

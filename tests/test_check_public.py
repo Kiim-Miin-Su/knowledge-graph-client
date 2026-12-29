@@ -7,6 +7,7 @@ HEX = "0123456789abcdef" * 2
 @pytest.mark.parametrize(
     ("path", "text"),
     [
+        ("Notes/Inbox/a.md", ""),
         ("Local/Inbox/a.md", ""),
         ("docs/n-a1.md", ""),
         (".env", ""),

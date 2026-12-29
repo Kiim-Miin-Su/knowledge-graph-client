@@ -82,7 +82,7 @@ def lines(store):
 
 
 def notes(vault):
-    return sorted((vault / "Local/Chats").glob("*.md")) if (vault / "Local/Chats").exists() else []
+    return sorted((vault / "Notes/Chats").glob("*.md")) if (vault / "Notes/Chats").exists() else []
 
 
 @pytest.mark.parametrize(
@@ -167,8 +167,8 @@ def test_scripted_claude_is_not_recorded(store, say, monkeypatch):
 
 
 def test_attaches_named_external_notes_once(put, say):
-    put("Sync/Study/n-a1.md", note_text("a1", title="보상 트랜잭션", source="되돌리는 방법").replace('ai: "off"', 'ai: "external"'))
-    put("Sync/Study/n-a2.md", note_text("a2", title="보상 트랜잭션 비밀", source="숨김"))
+    put("Notes/Study/n-a1.md", note_text("a1", title="보상 트랜잭션", source="되돌리는 방법").replace('ai: "off"', 'ai: "external"'))
+    put("Notes/Study/n-a2.md", note_text("a2", title="보상 트랜잭션 비밀", source="숨김"))
     assert say("me", "커밋해줘") is None
     found = say("me", "보상 트랜잭션이 뭐였지?")
     assert "note_id a1" in found and "a2" not in found
@@ -178,7 +178,7 @@ def test_attaches_named_external_notes_once(put, say):
 
 def test_attaches_note_whose_title_has_a_one_letter_word(put, say):
     for number, title in enumerate(["낙관적 락", "키 설계", "큐"], 1):
-        put(f"Sync/Study/n-a{number}.md", note_text(f"a{number}", title=title, source="내용").replace('ai: "off"', 'ai: "external"'))
+        put(f"Notes/Study/n-a{number}.md", note_text(f"a{number}", title=title, source="내용").replace('ai: "off"', 'ai: "external"'))
     assert "note_id a1" in say("me", "JPA에서 낙관적 락은 충돌을 어떻게 찾아?")
     assert say("me", "키보드 설계 도와줘") is None
     assert say("me", "큐브 맞추는 법") is None
@@ -186,8 +186,8 @@ def test_attaches_note_whose_title_has_a_one_letter_word(put, say):
 
 
 def test_writes_one_valid_note_and_separates_voices(vault, put, store, say, quiet, ask):
-    put("Sync/Study/n-a1.md", note_text("a1", title="재고 되돌리기", source="주문 실패").replace('ai: "off"', 'ai: "external"'))
-    put("Local/Study/n-a2.md", note_text("a2", title="주문 실패 재고 비공개", source="숨긴 내용"))
+    put("Notes/Study/n-a1.md", note_text("a1", title="재고 되돌리기", source="주문 실패").replace('ai: "off"', 'ai: "external"'))
+    put("Notes/Study/n-a2.md", note_text("a2", title="주문 실패 재고 비공개", source="숨긴 내용"))
     conversation(say)
     assert chat_writer.write(store, 60, ask) == []
     quiet()

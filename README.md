@@ -11,24 +11,24 @@ python3 -m venv .venv
 .venv/bin/pip install -U pip
 .venv/bin/pip install -e '.[dev]'
 git config core.hooksPath .githooks   # 커밋 전에 개인 노트와 토큰이 섞였는지 검사
-export KG_VAULT="$HOME/내-vault"       # Local 또는 Sync 폴더가 들어 있는 곳
+export KG_VAULT="$HOME/내-vault"       # Notes 폴더가 들어 있는 곳
 ```
 
 ## 사용
 
 | 명령 | 하는 일 |
 |---|---|
-| `.venv/bin/kg check` | `Local/`과 `Sync/`의 노트를 검사한다. 파일을 바꾸지 않는다. `--json`은 프로그램이 읽는 형태로 보여준다. |
-| `.venv/bin/kg intake` | 수집함(`Local/Inbox/`, `Sync/Inbox/`) 메모가 어떻게 바뀔지 보여준다. 저장하지 않는다. |
+| `.venv/bin/kg check` | `Notes/`의 노트를 검사한다. 파일을 바꾸지 않는다. `--json`은 프로그램이 읽는 형태로 보여준다. |
+| `.venv/bin/kg intake` | 수집함(`Notes/Inbox/`) 메모가 어떻게 바뀔지 보여준다. 저장하지 않는다. |
 | `.venv/bin/kg intake --apply` | 원본을 백업하고 저장한다. 파일 위치와 이름은 그대로 둔다. |
-| `.venv/bin/kg restore Local/Inbox/메모.md` | 정리하기 전 내용으로 되돌린다. 옮긴 노트는 지금 경로를 적으면 원래 폴더로 돌아간다. |
+| `.venv/bin/kg restore Notes/Inbox/메모.md` | 정리하기 전 내용으로 되돌린다. 옮긴 노트는 지금 경로를 적으면 원래 폴더로 돌아간다. |
 | `.venv/bin/kg search 결제 취소` | 내 노트를 찾는다. `--exact`는 적은 그대로만, `--ai`는 AI 앱에 보이는 노트에서만 찾는다. |
 | `.venv/bin/kg concept list` | 개념의 이름, 별칭, 대분류, 상위 개념과 등록 상태를 보여준다. |
 | `.venv/bin/kg concept add Outbox --part-of MSA` | 새 개념이 규칙에 맞는지 보여준다. `--apply`를 붙이면 만들고 등록한다. |
 | `.venv/bin/kg concept register` | 직접 만들거나 고친 개념을 검사한다. `--apply`를 붙이면 등록한다. |
 | `.venv/bin/kg propose` | AI가 고른 연결을 검사해 노트에 적는다. |
 | `.venv/bin/kg review` | 지난번에 함께 본 뒤 바뀐 노트와 빠진 것을 보여준다. `--done`은 본 것으로 표시한다. 노트는 바꾸지 않는다. |
-| `.venv/bin/kg pull` | 서버가 모은 폰 메모를 `Sync/Inbox/`에 받는다. `--watch 30`을 붙이면 30초마다 되풀이한다. |
+| `.venv/bin/kg pull` | 서버가 모은 폰 메모를 `Notes/Inbox/`에 받는다. `--watch 30`을 붙이면 30초마다 되풀이한다. |
 | `.venv/bin/kg chat status` | AI 대화 중 정리를 기다리는 것과 정리한 결과를 보여준다. |
 | `.venv/bin/kg learning open` | 학습 코칭 화면을 브라우저에서 연다. `status`는 지금 코칭과 마지막으로 보낸 결과를 보여준다. |
 | `.venv/bin/kg learning log 유실을 재현했다` | 지금 코칭에 한 것을 남긴다. 끝냈으면 `done`, 건너뛰면 `skip` 뒤에 결과나 이유를 적는다. |
@@ -37,6 +37,8 @@ export KG_VAULT="$HOME/내-vault"       # Local 또는 Sync 폴더가 들어 있
 종료 코드는 정상 0, 오류나 보류가 있으면 1, 실행할 수 없으면 2다.
 
 ## 노트 형식
+
+노트는 모두 Vault의 `Notes/` 아래에 둔다. AI에 보일지는 폴더가 아니라 노트의 `ai` 값으로 정한다. 예전처럼 `Local/`과 `Sync/`로 나눠 두었다면 두 폴더의 내용을 `Notes/`로 옮긴다.
 
 - 맨 위 YAML 속성: `schema_version`, `id`, `type`, `kind`, `domains`, `context_ids`, `aliases`, `ai`, `publication_candidate`
 - 제목(`#`) 하나와 `## 원문`, `## 내 기록`, `## 참조`, `## AI 제안` 네 구역
@@ -91,7 +93,7 @@ Python 3.11 이상에서 `.venv/bin/pip install -e '.[mcp]'`로 추가 설치한
 }
 ```
 
-**AI 앱이 찾은 노트의 내용은 그 앱의 회사로 전송된다.** 그래서 속성이 `ai: "external"`인 노트만 보인다. `Local/`과 `Sync/` 중 어디에 있는지나 `sync` 값은 보지 않는다. `ai`가 `off`나 `local`인 노트와 형식을 읽을 수 없는 노트는 보이지 않고 연결을 따라갈 때도 지나지 않는다. 폰에서 새로 받는 메모는 `external`로 만들어지며, 숨기려면 `off`로 바꾼다. AI 앱이 노트를 바꾸는 길은 아래의 두 가지와, 내가 말한 [코칭](#코칭)의 진행을 적는 것뿐이다.
+**AI 앱이 찾은 노트의 내용은 그 앱의 회사로 전송된다.** 그래서 속성이 `ai: "external"`인 노트만 보인다. 어느 폴더에 있는지나 `sync` 값은 보지 않는다. `ai`가 `off`나 `local`인 노트와 형식을 읽을 수 없는 노트는 보이지 않고 연결을 따라갈 때도 지나지 않는다. 폰에서 새로 받는 메모는 `external`로 만들어지며, 숨기려면 `off`로 바꾼다. AI 앱이 노트를 바꾸는 길은 아래의 두 가지와, 내가 말한 [코칭](#코칭)의 진행을 적는 것뿐이다.
 
 ### 바뀐 노트를 AI와 같이 보기
 
@@ -105,12 +107,12 @@ AI 앱에서 "노트 같이 보자"라고 하면, 지난번에 함께 본 뒤 �
 | 상위 개념, 이어 둘 노트 | `참조`에 관계 한 줄 |
 | `참조`의 끊긴 링크 | 그 링크. 본문의 링크는 위치만 알린다 |
 | 등록하지 않은 개념 노트 | 개념 등록 |
-| 수집함에 있음 | 같은 `Local/`이나 `Sync/` 안의 `Study`, `Questions`, `Troubleshooting`, `References`, `Decisions`, `Experiments`, `Concepts`, `Projects` |
+| 수집함에 있음 | `Notes/` 안의 `Study`, `Questions`, `Troubleshooting`, `References`, `Decisions`, `Experiments`, `Concepts`, `Projects` |
 
 - 바뀌었는지는 제목, `원문`, `내 기록`의 글로만 판단한다. 마지막으로 저장하고 10분이 지난 노트만 본다. 처음에는 모든 노트가 바뀐 것으로 나온다. 볼 필요가 없으면 `kg review --done`으로 넘긴다.
 - `원문`과 `내 기록`은 바꾸지 않는다. AI가 읽은 뒤 노트가 바뀌었으면 반영하지 않는다.
 - 거절한 분류와 종류는 같은 노트에, 거절한 연결은 같은 근거로 다시 추천하지 않는다. `kg restore`로 되돌린 추천도 거절한 것으로 본다. 양식이 없는 메모의 거절은 기억하지 않는다.
-- 옮기면 링크가 끊기는 노트와 같은 이름의 파일이 있는 노트는 옮기지 않는다. `Local/`과 `Sync/` 사이로도 옮기지 않는다.
+- 옮기면 링크가 끊기는 노트와 같은 이름의 파일이 있는 노트는 옮기지 않는다.
 - AI에 숨긴 노트는 수만 전달한다. 제목은 터미널에서 `kg review`를 직접 실행하면 보인다.
 - 이 기능에서 노트를 바꾸는 도구는 `apply_review` 하나이고, 앱이 실행하기 전에 묻는다.
 
@@ -142,11 +144,10 @@ echo '{"note_id": "노트 ID", "links": [{"relation": "APPLIES", "target_id": "�
 - 대분류가 겹치는 개념과의 `RELATED_TO`만 `참조`에 `자동` 표시와 함께 바로 적는다. 나머지 관계와 새 개념 후보는 `AI 제안`에 적는다.
 - `AI 제안`의 줄을 `참조`로 옮기면 채택한 것이고, 지우면 거절한 것이다. 거절한 제안은 근거가 달라야 다시 적는다.
 - 새 개념을 만드는 도구는 AI 앱에 주지 않는다. 이미 있는 개념 노트의 등록만 `apply_review`로 할 수 있다. 터미널을 쓰는 AI는 `kg concept`에 `--apply`를 붙일 수 있으므로, 미리보기를 보여 주고 허락받은 뒤에만 실행하도록 지침에 적는다.
-- `Sync/` 노트에는 `Local/` 노트로 가는 연결을 적지 않는다. `Local/` 노트의 제목이 함께 나가지 않게 하려는 것이다.
 
 ## AI 대화를 학습 기록으로 남기기
 
-Claude Code와 Codex의 hook에 아래 명령을 등록하면, 부탁하지 않아도 대화가 `Local/Chats/`의 노트로 정리된다.
+Claude Code와 Codex의 hook에 아래 명령을 등록하면, 부탁하지 않아도 대화가 `Notes/Chats/`의 노트로 정리된다.
 
 | 도구 | 파일 | 등록할 사건 |
 |---|---|---|
@@ -184,7 +185,7 @@ Codex에는 `--from codex`로 적는다. 정리는 `kg service install`에 `--ch
 바꿀 것이 있으면 `~/.knowledge-graph-client/chat.json`에 적는다. 적지 않은 것은 아래 값을 쓴다.
 
 ```json
-{"folder": "Local/Chats", "ai": "off", "exclude": [], "related": true, "review": true, "coach": true}
+{"folder": "Notes/Chats", "ai": "off", "exclude": [], "related": true, "review": true, "coach": true}
 ```
 
 ## 학습 현황과 코칭
@@ -214,7 +215,7 @@ Codex에는 `--from codex`로 적는다. 정리는 `kg service install`에 `--ch
 ### 코칭
 
 1. **고르기** · 마지막 추천에서 한 주가 지났으면 프로그램이 규칙으로 후보를 5개까지 고르고, Claude Code(Sonnet)가 그중 하나와 할 일을 정한다. Claude에는 개념의 이름, 횟수, 상태와 지난 코칭의 결과만 준다. 숨긴(`ai`가 `external`이 아닌) 개념은 후보에서 빼고, 숨긴 노트는 AI 대화 노트만 횟수에 넣는다. 후보에 없는 주제를 고르면 버리고, 실패하면 6시간 뒤에 다시 한다.
-2. **진행하기** · 추천 하나가 `Local/Coaching/`의 노트 하나다. `내 기록`에 `- 2026-01-02 진행: 한 것`, `끝냄: 결과`, `건너뜀: 이유`를 직접 적거나 `kg learning log`, `done`, `skip`으로 적는다. AI 앱에서는 "코칭 끝냈어"처럼 말하면 AI가 `record_coaching`으로 적는다.
+2. **진행하기** · 추천 하나가 `Notes/Coaching/`의 노트 하나다. `내 기록`에 `- 2026-01-02 진행: 한 것`, `끝냄: 결과`, `건너뜀: 이유`를 직접 적거나 `kg learning log`, `done`, `skip`으로 적는다. AI 앱에서는 "코칭 끝냈어"처럼 말하면 AI가 `record_coaching`으로 적는다.
 3. **한 주에 한 번 묻기** · 대화 기록 hook을 등록했으면, 코칭을 받거나 마지막으로 물은 지 한 주가 지난 날의 첫 대화에서 AI가 답을 마친 뒤 끝냈는지, 계속할지, 건너뛸지 묻는다. Claude Code와 Codex를 합쳐 한 번이다. 답하지 않으면 아무것도 적지 않는다. `chat.json`에 `"coach": false`라고 적으면 묻지 않는다.
 4. **다음 추천** · 진행 중인 코칭이 있으면 끝내거나 건너뛸 때까지 새로 고르지 않는다. 끝내거나 건너뛰었으면 받은 지 한 주가 지난 때부터 새로 고르고, 두 주 동안 시작하지 않으면 `시작 안 함`으로 남기고 새로 고른다.
 
@@ -226,7 +227,7 @@ Codex에는 `--from codex`로 적는다. 정리는 `kg service install`에 `--ch
 - Notion 템플릿의 소제목 중 답을 적지 않은 것은 뺀다.
 - 노트마다 `원문` 구역만 바꾼다. `내 기록`, `참조`, `AI 제안`과 속성은 그대로 둔다.
 - 제목은 Mac에서 고치지 않은 동안에만 폰을 따라간다.
-- 다음 경우에는 파일을 건드리지 않고 `kg held`에 남긴다: `원문`을 직접 고친 노트, 지웠거나 `Local/`로 옮긴 노트, `sync: false`인 노트, 형식이 깨진 노트.
+- 다음 경우에는 파일을 건드리지 않고 `kg held`에 남긴다: `원문`을 직접 고친 노트, 지운 노트, `sync: false`인 노트, 형식이 깨진 노트.
 - 받은 위치와 보류한 원문은 Vault 밖의 `~/.knowledge-graph-client/sync.sqlite`에 둔다.
 - 기기 토큰은 macOS Keychain(`knowledge-graph` / `device-token`)이나 `KG_TOKEN`에서 읽는다. 서버 주소는 `KG_SERVER`로 바꾸며, 이 Mac 밖의 주소는 https만 쓸 수 있다.
 

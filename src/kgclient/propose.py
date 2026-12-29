@@ -155,8 +155,6 @@ class Judge:
             raise Held("그 target_id의 노트를 찾지 못했습니다. 맞는 개념이 없으면 새 개념 후보로 다뤄 주세요")
         if target is self._note:
             raise Held("자기 자신과는 연결하지 않습니다")
-        if self._note.relative.startswith("Sync/") and target.relative.startswith("Local/"):
-            raise Held("Sync 노트에는 Local 노트의 제목이 들어가는 링크를 적지 않습니다")
         return target
 
     def link(self, link: Link, adopting: bool = False) -> Accepted:

@@ -71,7 +71,7 @@ def goals(concepts, put):
 def note(put):
     """날짜를 적은 노트를 만든다."""
 
-    def write(note_id, day, folder="Local/Study", source_id="", extra="", **kwargs):
+    def write(note_id, day, folder="Notes/Study", source_id="", extra="", **kwargs):
         text = note_text(note_id, **{"ai": "external", **kwargs})
         head = f'created_on: "{day}"\n' + (f'source_id: "{source_id}"\n' if source_id else "") + extra
         return put(f"{folder}/n-{note_id}.md", text.replace("publication_candidate", head + "publication_candidate", 1))
@@ -132,12 +132,12 @@ def test_evidence_counts_only_for_the_subject_of_the_note(concepts, note, store)
 def test_only_phone_memos_prove_something_in_the_source(concepts, note, store):
     copied = "### 직접 해 본 것은\n\n두 번 보내도 한 번만 처리됐다"
     note("a1", ago(2), title="멱등성", source=copied)
-    note("a2", ago(1), title="멱등성", source=copied, source_id="notion:p1", folder="Sync/Inbox")
+    note("a2", ago(1), title="멱등성", source=copied, source_id="notion:p1", folder="Notes/Inbox")
     assert [practiced for _, _, practiced in rows(store)] == [[], ["멱등성"]]
 
 
 def test_chats_are_mentions_and_never_evidence(concepts, note, store):
-    path = note("c1", ago(1), title="Outbox 질문", source_id="chat:codex:s1", ai="off", mine="### 내가 이해한 내용\n알겠다", folder="Local/Chats")
+    path = note("c1", ago(1), title="Outbox 질문", source_id="chat:codex:s1", ai="off", mine="### 내가 이해한 내용\n알겠다", folder="Notes/Chats")
     path.write_text(path.read_text() + "\n### 답을 얻지 못한 질문\n\n> 첫 질문\n>\n> 이어진 글\n\n> 둘째 질문\n\n### 다음에 할 것\n\n> 아님\n")
     [chat] = collect(store).records
     assert (chat.tool, chat.open_questions, chat.explained) == ("CODEX", 2, ())
@@ -145,8 +145,8 @@ def test_chats_are_mentions_and_never_evidence(concepts, note, store):
 
 def test_notes_out_of_sync_and_broken_notes_are_not_counted(concepts, note, put, store):
     note("a1", ago(1), title="Outbox", extra="sync: false\n")
-    put("Local/Study/broken.md", "---\nid: [\n---\n# Outbox\n")
-    put("Local/Inbox/draft.md", "Outbox 메모")
+    put("Notes/Study/broken.md", "---\nid: [\n---\n# Outbox\n")
+    put("Notes/Inbox/draft.md", "Outbox 메모")
     assert collect(store).records == []
 
 
@@ -181,10 +181,10 @@ def test_hidden_notes_and_concepts_do_not_reach_the_ai(goals, note, store, vault
 def test_nothing_written_in_notes_leaves_the_mac(goals, note, send, server, vault):
     mine = f"### 내가 이해한 내용\n{SECRET}"
     note("a1", ago(1), title=f"Outbox {SECRET}", source=SECRET, mine=mine, references=f"[{SECRET}](https://example.com/{SECRET})")
-    path = note("c1", ago(1), title=f"Outbox {SECRET}", source=SECRET, source_id="chat:claude:s1", ai="off", folder="Local/Chats")
+    path = note("c1", ago(1), title=f"Outbox {SECRET}", source=SECRET, source_id="chat:claude:s1", ai="off", folder="Notes/Chats")
     path.write_text(path.read_text() + f"\n### 답을 얻지 못한 질문\n\n> {SECRET}\n")
     send()
-    coach_note = next(iter((vault / "Local/Coaching").iterdir()))
+    coach_note = next(iter((vault / "Notes/Coaching").iterdir()))
     coach_note.write_text(coach_note.read_text().replace("## 내 기록\n", f"## 내 기록\n\n- {TODAY} 진행: {SECRET}\n"))
     send()
     for text in (*send.asked, *map(json.dumps, server.received), json.dumps(server.received, ensure_ascii=False)):
@@ -214,7 +214,7 @@ def test_progress_is_kept_and_a_finished_coaching_is_practice(goals, note, send,
     send()
     assert server.received[-1]["coachings"][0]["status"] == "STARTED"
     assert run("learning", "done", "표로 정리했다") == 0
-    path = next(iter((vault / "Local/Coaching").iterdir()))
+    path = next(iter((vault / "Notes/Coaching").iterdir()))
     assert f"## 내 기록\n\n- {TODAY} 진행: 유실을 재현했다\n- {TODAY} 끝냄: 표로 정리했다\n\n## 참조\n" in path.read_text()
     send()
     last = server.received[-1]
@@ -231,7 +231,7 @@ def test_progress_is_kept_and_a_finished_coaching_is_practice(goals, note, send,
 def written(note, note_id, day, mine="", topic="Outbox"):
     """전에 받은 코칭."""
     advice = "\n### 고른 이유\n\n이유\n\n### 할 일\n\n1. 하나\n\n### 끝나는 기준\n\n기준\n"
-    path = note(note_id, day, folder="Local/Coaching", source_id=f"coach:claude:{day}", title=f"코칭 {note_id}", mine=mine, references=f"- STUDIES [[{topic}]]")
+    path = note(note_id, day, folder="Notes/Coaching", source_id=f"coach:claude:{day}", title=f"코칭 {note_id}", mine=mine, references=f"- STUDIES [[{topic}]]")
     path.write_text(path.read_text() + advice)
 
 
@@ -290,7 +290,7 @@ def test_asks_about_the_coaching_once_a_week_across_both_tools(concepts, note, c
 @pytest.mark.parametrize("mine, ai", [("- 2026-01-02 끝냄: 결과", "external"), ("", "off")])
 def test_does_not_ask_about_an_ended_or_hidden_coaching(concepts, note, say, vault, mine, ai):
     written(note, "k1", ago(9), mine)
-    path = vault / "Local/Coaching/n-k1.md"
+    path = vault / "Notes/Coaching/n-k1.md"
     path.write_text(path.read_text().replace('ai: "external"', f'ai: "{ai}"'))
     assert "코칭" not in say()
 
@@ -346,7 +346,7 @@ def test_a_new_pick_waits_a_week_and_for_the_current_one(goals, note, send, serv
 @pytest.mark.parametrize("answer", [SummaryError("사용 한도"), {**ANSWER, "topic": "DDD"}, {**ANSWER, "steps": []}, {"topic": "Outbox"}])
 def test_a_failed_pick_still_sends_and_is_not_repeated_at_once(goals, send, store, server, vault, answer, monkeypatch):
     assert send(answer=answer)[0].startswith("추천을 고르지 못함")
-    assert len(server.received) == 1 and not (vault / "Local/Coaching").exists()
+    assert len(server.received) == 1 and not (vault / "Notes/Coaching").exists()
     send(answer=answer)
     assert send.asked == []
     state = State(store)
@@ -394,7 +394,7 @@ def test_sending_by_hand_does_not_use_ai(goals, run, monkeypatch, server):
 
 
 def test_note_without_a_date_uses_the_last_edit(concepts, put, store):
-    path = put("Sync/Study/n-a1.md", note_text("a1", title="Outbox"))
+    path = put("Notes/Study/n-a1.md", note_text("a1", title="Outbox"))
     os.utime(path, (datetime(2026, 1, 2, 12).timestamp(),) * 2)
     assert collect(store).records[0].date == "2026-01-02"
 

@@ -17,7 +17,7 @@ from kgclient.rules import read
 from kgclient.store import Store, StoreError
 from kgclient.vault import Vault
 
-MEMO = "Sync/Inbox/n-memo.md"
+MEMO = "Notes/Inbox/n-memo.md"
 SOURCE = "주문 실패 때 재고를 되돌렸다.\n\n    들여쓴 코드  \n본문 링크 [[없는 노트]]"
 MINE = "### 오늘의 질문\n왜 순서를 지키나\n### 내 말로 설명하면\n\n### 직접 해 본 것은\n시험했다"
 
@@ -51,10 +51,10 @@ def concept(note_id, title, **changes):
 @pytest.fixture
 def notes(vault, old, store):
     old("templates/domains.md", "# 대분류\n\n- Dev\n- AI\n")
-    old("Sync/Concepts/n-k1.md", concept("k1", "보상 트랜잭션"))
-    old("Sync/Concepts/n-k2.md", concept("k2", "트랜잭션", source="여러 작업을 하나로 묶는다"))
-    old("Sync/Concepts/n-off.md", concept("off", "숨긴 개념", ai="off"))
-    old("Local/Study/n-local.md", note_text("local", title="로컬 노트", ai="external", mine="적음"))
+    old("Notes/Concepts/n-k1.md", concept("k1", "보상 트랜잭션"))
+    old("Notes/Concepts/n-k2.md", concept("k2", "트랜잭션", source="여러 작업을 하나로 묶는다"))
+    old("Notes/Concepts/n-off.md", concept("off", "숨긴 개념", ai="off"))
+    old("Notes/Study/n-local.md", note_text("local", title="로컬 노트", ai="external", mine="적음"))
     main(["--vault", str(vault), "--state", str(store.folder), "concept", "register", "--apply"])
     main(["--vault", str(vault), "--state", str(store.folder), "review", "--done", "k1", "k2", "local"])
     old(MEMO, memo())
@@ -139,19 +139,19 @@ def test_tells_what_is_missing(notes, old, look):
         "목록에 없는 대분류입니다: Backend",
         "본문 18번째 줄의 링크가 끊겼거나 여러 곳을 가리킵니다: [[없는 노트]]",
         "참조의 링크가 끊겼거나 여러 곳을 가리킵니다: [[사라진 개념]]",
-        "수집함에 있습니다. 옮길 곳: Sync/Study",
+        "수집함에 있습니다. 옮길 곳: Notes/Study",
     ]
 
 
 def test_concept_without_parent_or_registration_is_found(notes, old, look):
-    old("Sync/Concepts/n-k3.md", concept("k3", "사가 패턴"))
+    old("Notes/Concepts/n-k3.md", concept("k3", "사가 패턴"))
     answer = look()
     assert missing(answer, ids(answer).index("k3")) == ["parent", "register"]
 
 
 def test_hidden_notes_are_only_counted_for_ai(notes, old, vault, store, look, monkeypatch, capsys):
-    old("Local/Study/n-secret.md", note_text("secret", title="비밀 메모", kind="capture"))
-    old("Local/Inbox/자유 메모.md", "양식 없이 적은 비밀")
+    old("Notes/Study/n-secret.md", note_text("secret", title="비밀 메모", kind="capture"))
+    old("Notes/Inbox/자유 메모.md", "양식 없이 적은 비밀")
     answer = look()
     assert ids(answer) == ["memo"] and "비밀" not in str(answer)
     assert answer["hidden_notes_with_gaps"] == 3  # 상위 개념이 없는 숨긴 개념까지
@@ -162,7 +162,7 @@ def test_hidden_notes_are_only_counted_for_ai(notes, old, vault, store, look, mo
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
     run(vault, store, "review")
     shown = capsys.readouterr().out
-    assert "비밀 메모 · AI에 숨김" in shown and "Local/Inbox/자유 메모.md" in shown and "kg intake" in shown
+    assert "비밀 메모 · AI에 숨김" in shown and "Notes/Inbox/자유 메모.md" in shown and "kg intake" in shown
 
 
 def test_review_command_changes_no_note(notes, vault, store):
@@ -175,7 +175,7 @@ def test_review_command_changes_no_note(notes, vault, store):
 
 def test_shows_five_at_a_time(notes, old, look):
     for number in range(6):
-        old(f"Sync/Study/n-s{number}.md", note_text(f"s{number}", ai="external", mine="적음"), minutes=20 + number)
+        old(f"Notes/Study/n-s{number}.md", note_text(f"s{number}", ai="external", mine="적음"), minutes=20 + number)
     first = look()
     assert ids(first) == ["memo", "s0", "s1", "s2", "s3"] and first["remaining"] == 2  # 빠진 것이 있는 노트가 먼저다
     assert ids(look(*ids(first))) == ["s4", "s5"]
@@ -189,7 +189,7 @@ def test_applies_only_what_was_picked_and_keeps_my_words(notes, vault, store, lo
     applied = pick(Choice(domains=("Dev",), kind="troubleshooting", links=(Link("APPLIES", "k1", "재고를 되돌렸다"),), move=True))
     assert actions(applied) == ["반영"] * 4 and applied.seen
     assert not (vault / MEMO).exists()
-    after = (vault / "Sync/Troubleshooting/n-memo.md").read_text(encoding="utf-8")
+    after = (vault / "Notes/Troubleshooting/n-memo.md").read_text(encoding="utf-8")
     line = '- APPLIES [[n-k1|보상 트랜잭션]] · 근거: "재고를 되돌렸다"\n'
     assert after == (
         before.replace("domains: []", 'domains: ["Dev"]')
@@ -217,7 +217,6 @@ def test_keeps_windows_line_endings_and_other_properties(notes, old, vault, pick
         (Choice(links=(Link("LIKES", "k1", "재고를 되돌렸다"),)), "관계 사전에 없는"),
         (Choice(links=(Link("APPLIES", "k1", "지어낸 근거"),)), "그대로 있지 않습니다"),
         (Choice(links=(Link("APPLIES", "off", "재고를 되돌렸다"),)), "찾지 못했습니다"),
-        (Choice(links=(Link("RELATED_TO", "local", "재고를 되돌렸다"),)), "Local 노트"),
         (Choice(repairs=(Repair("[[없는 노트]]", "k1"),)), "본문의 링크는 직접"),
         (Choice(move=True), "종류를 먼저"),
     ],
@@ -293,18 +292,18 @@ def test_repairs_a_broken_reference(notes, old, vault, pick):
 
 
 def test_registers_a_concept_and_keeps_it_registered_after_a_change(notes, old, vault, store, pick, look):
-    old("Sync/Concepts/n-k3.md", concept("k3", "사가 패턴"))
+    old("Notes/Concepts/n-k3.md", concept("k3", "사가 패턴"))
     applied = pick(Choice(links=(Link("PART_OF", "k2"),), register=True), note_id="k3")
     assert actions(applied) == ["반영", "반영"]
     applied = pick(Choice(domains=("AI",)), note_id="k3")
     assert actions(applied) == ["반영", "반영"]
     assert "바뀜" not in str(look())
-    same = pick(Choice(register=True), note_id=old("Sync/Concepts/n-k4.md", concept("k4", "숨긴개념")).stem[2:])
+    same = pick(Choice(register=True), note_id=old("Notes/Concepts/n-k4.md", concept("k4", "숨긴개념")).stem[2:])
     assert same.results[0].action == "보류" and "숨긴 개념" not in same.results[0].detail
 
 
 def test_visible_memo_without_a_form(notes, old, vault, look, store):
-    path = "Sync/Inbox/재고 메모.md"
+    path = "Notes/Inbox/재고 메모.md"
     old(path, '---\nai: "external"\n---\n재고를 되돌렸다\n')
     found = next(note for note in look()["notes"] if note["note_id"] == path)
     assert [item["what"] for item in found["missing"]] == ["form", "domains", "kind", "move"]
@@ -312,16 +311,16 @@ def test_visible_memo_without_a_form(notes, old, vault, look, store):
         review.apply(store, path, "", found["version"], Choice(kind="study"), Choice(), True)
     applied = review.apply(store, path, "", found["version"], Choice(form=True, domains=("Dev",), kind="study", move=True), Choice(), True)
     assert actions(applied) == ["반영"] * 4
-    doc = read((vault / "Sync/Study/재고 메모.md").read_bytes())
+    doc = read((vault / "Notes/Study/재고 메모.md").read_bytes())
     assert (doc.title, doc.props["kind"], doc.props["ai"]) == ("재고를 되돌렸다", "study", "external")
     assert ids(look()) == ["memo"]
-    store.restore("Sync/Study/재고 메모.md")
+    store.restore("Notes/Study/재고 메모.md")
     run(vault, store, "intake", "--apply")
     assert read((vault / path).read_bytes()).props["id"] == doc.props["id"]  # 되돌렸다 다시 정리해도 같은 노트다
 
 
 def test_says_that_a_memo_without_a_form_cannot_remember_a_rejection(notes, old, look, store):
-    path = "Sync/Inbox/재고 메모.md"
+    path = "Notes/Inbox/재고 메모.md"
     old(path, '---\nai: "external"\n---\n재고를 되돌렸다\n')
     found = next(note for note in look()["notes"] if note["note_id"] == path)
     refused = Choice(form=True, domains=("Dev",), kind="study", links=(Link("APPLIES", "k1", "재고"),), move=True)
@@ -348,7 +347,7 @@ def test_note_with_a_wrong_form_can_only_be_put_aside(notes, old, vault, look, p
 
 def test_undo_returns_the_note_to_its_folder(notes, vault, store, pick):
     before = (vault / MEMO).read_bytes()
-    moved = "Sync/Study/n-memo.md"
+    moved = "Notes/Study/n-memo.md"
     pick(Choice(kind="study", move=True))
     assert run(vault, store, "restore", moved) == 0
     assert (vault / MEMO).read_bytes() == before and not (vault / moved).exists()
@@ -356,16 +355,16 @@ def test_undo_returns_the_note_to_its_folder(notes, vault, store, pick):
 
 def test_undo_does_not_overwrite_later_edits(notes, vault, store, pick):
     pick(Choice(kind="study", move=True))
-    path = vault / "Sync/Study/n-memo.md"
+    path = vault / "Notes/Study/n-memo.md"
     path.write_text(path.read_text(encoding="utf-8") + "더 적음\n", encoding="utf-8")
     with pytest.raises(StoreError, match="편집된 파일"):
-        store.restore("Sync/Study/n-memo.md")
+        store.restore("Notes/Study/n-memo.md")
     assert "더 적음" in path.read_text(encoding="utf-8") and not (vault / MEMO).exists()
 
 
-@pytest.mark.parametrize("name", ["Sync/Study/n-other.md", "docs/안내.md"])
+@pytest.mark.parametrize("name", ["Notes/Study/n-other.md", "docs/안내.md"])
 def test_does_not_move_when_a_link_would_break(notes, old, vault, pick, name):
-    link = "[메모](../Inbox/n-memo.md)" if name.startswith("Sync") else "[메모](../Sync/Inbox/n-memo.md)"
+    link = "[메모](../Inbox/n-memo.md)" if name.startswith("Notes") else "[메모](../Notes/Inbox/n-memo.md)"
     old(name, note_text("other", source=link, mine="적음"))
     applied = pick(Choice(kind="study", move=True))
     assert actions(applied) == ["반영", "보류"] and "끊기는 링크가 1개" in applied.results[1].detail
@@ -373,16 +372,16 @@ def test_does_not_move_when_a_link_would_break(notes, old, vault, pick, name):
 
 
 def test_move_keeps_links_by_name_and_never_overwrites(notes, old, vault, pick):
-    old("Sync/Study/n-other.md", note_text("other", references="- RELATED_TO [[n-memo]]", mine="적음"))
-    old("Sync/Questions/n-memo.md", "다른 파일")
+    old("Notes/Study/n-other.md", note_text("other", references="- RELATED_TO [[n-memo]]", mine="적음"))
+    old("Notes/Questions/n-memo.md", "다른 파일")
     assert actions(pick(Choice(kind="question", move=True))) == ["반영", "보류"]
-    assert (vault / "Sync/Questions/n-memo.md").read_text(encoding="utf-8") == "다른 파일"
+    assert (vault / "Notes/Questions/n-memo.md").read_text(encoding="utf-8") == "다른 파일"
 
 
 def test_failed_move_leaves_one_original(notes, vault, store):
     with pytest.raises(StoreError, match="바뀌어"):
-        store.replace(MEMO, b"old", b"new", "memo", "Sync/Study/n-memo.md")
-    assert (vault / MEMO).exists() and not (vault / "Sync/Study/n-memo.md").exists()
+        store.replace(MEMO, b"old", b"new", "memo", "Notes/Study/n-memo.md")
+    assert (vault / MEMO).exists() and not (vault / "Notes/Study/n-memo.md").exists()
 
 
 # 3단계: 그날 첫 대화에서 묻기
@@ -410,7 +409,7 @@ def test_asks_once_a_day(notes, say, store):
 
 def test_does_not_ask_without_a_visible_change(notes, old, say, pick):
     pick()
-    old("Local/Study/n-secret.md", note_text("secret", title="비밀 메모", kind="capture"))
+    old("Notes/Study/n-secret.md", note_text("secret", title="비밀 메모", kind="capture"))
     assert say() is None
 
 

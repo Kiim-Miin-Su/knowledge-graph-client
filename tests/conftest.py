@@ -19,7 +19,7 @@ def note_text(
 @pytest.fixture
 def vault(tmp_path):
     root = tmp_path / "vault"
-    for name in ("Local/Inbox", "Local/Study", "Sync/Inbox"):
+    for name in ("Notes/Inbox", "Notes/Study"):
         (root / name).mkdir(parents=True)
     return root
 

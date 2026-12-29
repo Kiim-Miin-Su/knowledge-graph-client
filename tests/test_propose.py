@@ -11,7 +11,7 @@ from kgclient.rules import read
 from kgclient.store import Store
 from kgclient.vault import Vault
 
-NOTE = "Sync/Study/n-memo.md"
+NOTE = "Notes/Study/n-memo.md"
 MEMO = "주문 실패 때 재고를 되돌렸다.\n결제는 `PAID`에서만 취소한다."
 
 
@@ -27,12 +27,11 @@ def concept(note_id, title, ai="external", **kwargs):
 @pytest.fixture
 def notes(vault, put, store):
     put(NOTE, note_text("memo", source=MEMO, mine="### 오늘의 질문\n왜 순서를 지키나", ai="external"))
-    put("Sync/Concepts/n-k1.md", concept("k1", "보상 트랜잭션", aliases="[Compensating Transaction]"))
-    put("Sync/Concepts/n-k2.md", concept("k2", "하이브리드 검색").replace("[Dev]", "[AI]"))
-    put("Sync/Concepts/n-off.md", concept("off", "숨긴 개념", ai="off"))
-    put("Local/n-local.md", concept("local", "로컬 개념"))
+    put("Notes/Concepts/n-k1.md", concept("k1", "보상 트랜잭션", aliases="[Compensating Transaction]"))
+    put("Notes/Concepts/n-k2.md", concept("k2", "하이브리드 검색").replace("[Dev]", "[AI]"))
+    put("Notes/Concepts/n-off.md", concept("off", "숨긴 개념", ai="off"))
     main(["--vault", str(vault), "--state", str(store.folder), "concept", "register", "--apply"])
-    put("Sync/Concepts/n-hand.md", concept("hand", "직접 만든 개념"))
+    put("Notes/Concepts/n-hand.md", concept("hand", "직접 만든 개념"))
 
 
 @pytest.fixture
@@ -81,7 +80,6 @@ def test_each_proposal_goes_to_its_place(vault, send):
         (Link("USES", "k1", "재고를"), "관계 사전에 없는"),
         (Link("APPLIES", "none", "재고를"), "찾지 못했습니다"),
         (Link("APPLIES", "off", "재고를"), "찾지 못했습니다"),
-        (Link("APPLIES", "local", "재고를"), "Local"),
         (Link("APPLIES", "hand", "재고를"), "미등록 개념"),
         (Link("RELATED_TO", "memo", "재고를"), "자기 자신"),
         (Link("SUPERSEDES", "k1", "재고를"), "decision여야"),
@@ -137,7 +135,7 @@ def test_deleted_proposal_does_not_come_back_with_the_same_reason(vault, send):
 
 
 def test_parent_is_proposed_without_evidence_and_only_once(vault, send):
-    child = "Sync/Concepts/n-k1.md"
+    child = "Notes/Concepts/n-k1.md"
     ((action, _), (second, reason)) = send(Link("PART_OF", "k2"), Link("PART_OF", "k2"), note_id="k1")
     assert (action, second) == ("제안", "그대로")
     assert section(vault, "AI 제안", child) == ["- PART_OF [[n-k2|하이브리드 검색]]"]
