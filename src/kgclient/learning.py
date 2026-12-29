@@ -10,7 +10,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
-from kgclient import chat_note, coach
+from kgclient import chat_note, coach, markdown
 from kgclient.chat_writer import SummaryError
 from kgclient.coach import Candidate, Coaching, CoachError
 from kgclient.concept import REGISTERED, Concept, Registry, concepts
@@ -151,7 +151,7 @@ def _answered(vault: Vault, note: Note, names: set[str]) -> bool:
         heading = headings.get(i)
         if heading and not 0 < level < heading.level:
             level = heading.level if heading.text in names and doc.section_at(i) in mine else 0
-        elif not heading and level and line.strip(" \t-*+>") and line.strip() not in given:
+        elif not heading and level and markdown.written(line, given):
             return True
     return False
 

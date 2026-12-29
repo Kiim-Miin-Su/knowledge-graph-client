@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
 from urllib.parse import unquote
 
@@ -34,6 +35,11 @@ class Link:
 def split_lines(text: str) -> list[str]:
     """줄 끝의 CR만 떼고 나눈다. str.splitlines는 U+2028 등에서도 끊으므로 쓰지 않는다."""
     return [line[:-1] if line.endswith("\r") else line for line in text.split("\n")]
+
+
+def written(line: str, given: Collection[str] = ()) -> bool:
+    """글을 적은 줄인지. 목록이나 인용 기호만 있는 줄과, 템플릿에 처음부터 있던 줄(given)은 적은 글이 아니다."""
+    return bool(line.strip(" \t-*+>")) and line.strip() not in given
 
 
 def fenced_lines(lines: list[str]) -> tuple[set[int], bool]:

@@ -122,6 +122,20 @@ def test_only_my_words_count_as_a_change(notes, old, look, pick, before, after, 
     assert ids(look()) == (["memo"] if found else [])
 
 
+def test_a_form_nobody_filled_in_is_blank(notes, old, look):
+    form = "### 오늘의 질문\n\n> [!question] 무엇이 궁금했나\n> \n\n### 다음에 확인할 문제\n\n- [ ] \n"
+    old("templates/study.md", note_text("", title="{{title}}", mine=form))
+    old(MEMO, memo(kind="study", mine=form))
+    assert look()["notes"][0]["blank_sections"] == ["내 기록"]
+    old(MEMO, memo(kind="study", mine=form.replace("> \n", "> 왜 순서를 지키나\n")))
+    assert look()["notes"][0]["blank_sections"] == ["다음에 확인할 문제"]
+
+
+def test_unreadable_kind_does_not_stop_the_review(notes, old, look):
+    old(MEMO, memo().replace("kind: capture", "kind: [study, x]"))
+    assert missing(look()) == ["broken"]
+
+
 def test_note_being_written_waits(notes, old, look, capsys, vault, store):
     old(MEMO, memo(), minutes=9)
     assert ids(look()) == []

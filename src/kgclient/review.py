@@ -117,7 +117,7 @@ def changed(vault: Vault, state: State, registry: Registry) -> Found:
         if now - saved < _SETTLED:
             writing += 1
             continue
-        found.append((saved, Item(key, note, _missing(vault, registry, note, known.get(key)), _blanks(note.doc))))
+        found.append((saved, Item(key, note, _missing(vault, registry, note, known.get(key)), _blanks(vault, note.doc))))
     found.sort(key=lambda pair: (not pair[1].missing, -pair[0]))
     return Found([item for _, item in found], writing)
 
@@ -186,16 +186,22 @@ def _folder(note: Note) -> str | None:
     return f"{ROOT}/{name}" if name else None
 
 
-def _blanks(doc: Document) -> list[str]:
+def _blanks(vault: Vault, doc: Document) -> list[str]:
+    """글을 적지 않은 곳. 템플릿의 양식만 남아 있으면 비어 있는 것이다."""
     if doc.problems or check_structure(doc):
         return []
-    if not any(line.strip() for line in _mine(doc)[1]):
+    given = () if validate(doc) else vault.template_lines(doc)  # 종류를 읽을 수 없으면 템플릿도 고를 수 없다
+
+    def empty(part: list[str]) -> bool:
+        return not any(markdown.written(line, given) for line in part)
+
+    if empty(_mine(doc)[1]):
         return ["내 기록"]
     lines = [heading.line for heading in doc.headings] + [len(doc.body)]
     return [
         heading.text
         for heading in own_headings(doc)
-        if not any(line.strip() for line in doc.body[heading.line + 1 : min(i for i in lines if i > heading.line)])
+        if empty(doc.body[heading.line + 1 : min(i for i in lines if i > heading.line)])
     ]
 
 

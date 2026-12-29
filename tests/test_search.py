@@ -55,6 +55,17 @@ def test_query_syntax_is_plain_text(add, find):
     assert find("별표 AND") != []
 
 
+def test_a_form_nobody_filled_in_is_not_found(add, find, put):
+    form = "### 내가 이해한 내용\n\n> [!abstract] 내 말로 두세 문장\n> \n"
+    add("a", "Outbox", mine=form)
+    add("b", "Saga", mine=form.replace("> \n", "> 보상으로 되돌린다\n"))
+    assert find("이해한 내용") == ["a", "b"]  # 템플릿이 없으면 내가 쓴 소제목이다
+    put("templates/study.md", note_text("", title="{{title}}", mine=form))
+    assert find("이해한 내용") == ["b"]
+    assert find("두세 문장") == ["b"]
+    assert find("Outbox") == ["a"]
+
+
 def test_exact_mode_needs_the_same_letters(add, find):
     add("a", "하나", "상태 전이를 정리했다")
     add("b", "둘", "전이 상태")

@@ -1,18 +1,20 @@
 """노트를 검색하기 좋게 나눠 Vault 밖의 SQLite에 둔다. 언제든 지우고 다시 만들 수 있는 사본이다."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import sqlite3
 import unicodedata
+from collections.abc import Collection
 from pathlib import Path
 
 from kgclient import markdown
 from kgclient.rules import SECTIONS, Document, read
-from kgclient.store import Store
-from kgclient.vault import RELATIONS, Names, is_note, normalize, relation_at, walk
+from kgclient.store import Store, digest
+from kgclient.vault import RELATIONS, TEMPLATES, Names, is_note, normalize, relation_at, walk
 
-_VERSION = 2  # 표, 토큰 규칙, AI에 보이는 기준을 바꾸면 올린다. 다른 판의 색인은 버리고 다시 만든다.
+_VERSION = 3  # 표, 토큰 규칙, AI에 보이는 기준을 바꾸면 올린다. 다른 판의 색인은 버리고 다시 만든다.
 _CHUNK = 1200
 _SCHEMA = """
 CREATE TABLE meta (name TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -117,19 +119,23 @@ class Index:
     def _refresh(self) -> int:
         files = walk(self.root)
         known = dict(self.db.execute("SELECT path, stamp FROM note"))
+        given = _given(self.root, files)
+        forms = digest(json.dumps(sorted((kind, sorted(lines)) for kind, lines in given.items())).encode())
+        same_forms = self._meta("forms") == forms  # 템플릿을 고치면 빈 양식으로 볼 줄이 달라진다
         changed = 0
         for relative in filter(is_note, files):
             path = self.root / relative
             try:
                 stamp = _stamp(path)
-                if known.pop(relative, None) == stamp:
+                if known.pop(relative, None) == stamp and same_forms:
                     continue
                 data = path.read_bytes()
             except FileNotFoundError:  # 훑는 사이에 지워졌다. 다음 검색 때 반영한다.
                 continue
             self._remove(relative)
-            self._add(relative, stamp, data)
+            self._add(relative, stamp, data, given)
             changed += 1
+        self._set_meta("forms", forms)
         for relative in known:
             self._remove(relative)
             changed += 1
@@ -139,7 +145,7 @@ class Index:
             self._set_meta("files", listing)
         return changed
 
-    def _add(self, relative: str, stamp: str, data: bytes) -> None:
+    def _add(self, relative: str, stamp: str, data: bytes, given: dict[str, set[str]]) -> None:
         doc = read(data)
         body = doc.body
         if doc.problems:  # 속성을 읽을 수 없어도 내용은 찾을 수 있게 한다
@@ -155,7 +161,7 @@ class Index:
                 "\n".join(doc.texts("aliases")), reviewed, is_external(doc),
             ),
         )  # fmt: skip
-        for line, section, heading, text in _chunks(body, title):
+        for line, section, heading, text in _chunks(body, title, given.get(_kind(doc), ())):
             plain = normalize("\n".join((title, names, heading, text)))
             row = self.db.execute(
                 "INSERT INTO chunk (path, line, section, text, plain) VALUES (?, ?, ?, ?, ?)",
@@ -206,16 +212,42 @@ def _stamp(path: Path) -> str:
     return f"{now.st_mtime_ns}-{now.st_ctime_ns}-{now.st_size}-{now.st_ino}"
 
 
-def _chunks(body: list[str], title: str) -> list[tuple[int, str, str, str]]:
-    """제목마다 나누고, 길면 코드 밖의 빈 줄에서 다시 나눈다. (본문 줄 번호, 구역, 소제목, 글)"""
+def _kind(doc: Document) -> str:
+    """템플릿을 고르는 이름. 종류를 읽을 수 없으면 빈 글자다."""
+    parts = doc.props.get("type"), doc.props.get("kind")
+    return "/".join(parts) if all(isinstance(part, str) for part in parts) else ""
+
+
+def _given(root: Path, files: list[str]) -> dict[str, set[str]]:
+    """type/kind마다 템플릿에 처음부터 있던 줄."""
+    found: dict[str, set[str]] = {}
+    for relative in files:
+        if relative.startswith(f"{TEMPLATES}/") and relative.endswith(".md"):
+            try:
+                doc = read((root / relative).read_bytes())
+            except FileNotFoundError:
+                continue
+            if _kind(doc):
+                found.setdefault(_kind(doc), set()).update(line.strip() for line in doc.body)
+    return found
+
+
+def _chunks(body: list[str], title: str, given: Collection[str] = ()) -> list[tuple[int, str, str, str]]:
+    """제목마다 나누고, 길면 코드 밖의 빈 줄에서 다시 나눈다. (본문 줄 번호, 구역, 소제목, 글)
+
+    템플릿의 소제목 아래에 적은 글이 없으면 넣지 않는다. 빈 양식이 검색에 걸리지 않게 한다.
+    """
     marks = {h.line: h for h in markdown.headings(body)}
     code, _ = markdown.fenced_lines(body)
     found: list[tuple[int, str, str, str]] = []
     section = heading = ""
     start, lines, size = 0, [], 0
+    form = False  # 지금 조각의 소제목이 템플릿에서 온 것인지
 
     def close() -> None:
         text = "\n".join(lines).strip("\n")
+        if form and not any(markdown.written(line, given) for line in lines):
+            return
         if text.strip() or heading:
             skipped = next((i for i, line in enumerate(lines) if line.strip()), 0)
             found.append((start + skipped, section, heading, text))
@@ -228,6 +260,7 @@ def _chunks(body: list[str], title: str) -> list[tuple[int, str, str, str]]:
             if mark.level <= 2:
                 section = mark.text if mark.level == 2 else ""
             heading = "" if mark.text in (title, *SECTIONS) else mark.text
+            form = line.strip() in given
             continue
         if size > _CHUNK and not line.strip() and i not in code:
             close()
