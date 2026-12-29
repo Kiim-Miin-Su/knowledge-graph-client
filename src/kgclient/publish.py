@@ -1,4 +1,4 @@
-"""Obsidian의 공개 원고만 Quartz의 전용 디렉터리와 배포 저장소에 반영한다."""
+"""Obsidian의 공개 원고만 주제별 폴더로 나눠 Quartz와 배포 저장소에 반영한다."""
 from __future__ import annotations
 
 import json
@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import time
 import unicodedata
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from kgclient import frontmatter
 from kgclient.pull import exclusive
@@ -18,7 +18,10 @@ from kgclient.vault import PUBLISH, ROOT, normalize
 
 REMOTE = "git@github.com:Kiim-Miin-Su/backend-study-notes.git"
 BRANCH = "main"
-DESTINATION = Path("content/obsidian")
+CONTENT = "content"
+MANIFEST = ".kg-publish.json"  # {파일명: [지금까지의 경로]}. 마지막이 현재 경로다. 여기 없는 글은 건드리지 않는다
+FIRST_FOLDER = "obsidian"  # 목록 파일이 없던 때에는 모든 글을 이 폴더에 올렸다
+UNSORTED = "etc"
 AUTHOR = {
     f"GIT_{role}_{key}": value
     for role in ("AUTHOR", "COMMITTER")
@@ -68,42 +71,73 @@ def publication_folder(vault: Path) -> Path:
     return folder
 
 
+def nfc(text: str) -> str:
+    return unicodedata.normalize("NFC", text)
+
+
+def visible(folder: Path, pattern: str) -> list[Path]:
+    found = sorted(folder.rglob(pattern))
+    return [path for path in found if not any(part.startswith(".") for part in path.relative_to(folder).parts)]
+
+
+def articles(folder: Path) -> list[Path]:
+    return [path for path in visible(folder, "*.md") if path.is_file() and not path.is_symlink()]
+
+
+def topic(path: Path, folder: Path, tags: object) -> str:
+    """사이트에서 놓일 폴더. 원고가 든 폴더를 따르고, 맨 위에 둔 글은 태그와 이름이 같은 폴더로 보낸다."""
+    if path.parent != folder:
+        return nfc(path.parent.relative_to(folder).as_posix())
+    places: dict[str, str] = {}
+    for place in visible(folder, "*"):
+        if place.is_dir():
+            relative = nfc(place.relative_to(folder).as_posix())
+            places.setdefault(normalize(place.name), relative)
+            places[normalize(relative)] = relative
+    for tag in tags if isinstance(tags, list) else [tags]:
+        found = places.get(normalize(str(tag)).replace(" ", "-"))
+        if found:
+            return found
+    return UNSORTED
+
+
 def collect(folder: Path) -> tuple[dict[str, bytes], dict[str, str]]:
-    """(올릴 사본, 기다리는 원고와 그 이유). 기다리는 원고는 전에 올린 판을 그대로 둔다."""
+    """(사이트 경로별 사본, 기다리는 원고와 그 이유). 기다리는 원고는 전에 올린 판을 그대로 둔다."""
     files: dict[str, bytes] = {}
     pending: dict[str, str] = {}
-    for path in sorted(folder.glob("*.md")):
-        if path.is_symlink() or not path.is_file() or path.name.startswith("."):
-            continue
+    names: set[str] = set()
+    for path in articles(folder):
         _, _, props, body = source(path)
         if props.get("publish") is not True or not any(line.strip() for line in body):
             continue
         if props.get("title") == "{{title}}":
             continue
-        name = unicodedata.normalize("NFC", path.name)  # Git에 저장되는 이름과 맞춘다
+        name = nfc(path.name)  # Git에 저장되는 이름과 맞춘다
         if props.get("authored_by") not in ("user", "ai"):
             raise PublishError(f"작성 주체를 확인할 수 없는 공개 원고: {name}")
-        if any(normalize(other) == normalize(name) for other in (*files, *pending)):
+        if normalize(name) in names:  # 글끼리 파일명으로 잇기 때문에 폴더가 달라도 겹치면 안 된다
             raise PublishError(f"공개 원고 파일명이 겹칩니다: {name}")
+        names.add(normalize(name))
         if props["authored_by"] == "ai" and props.get("approved_sha256") != digest(public_copy(props, body, name)):
             pending[name] = "승인 대기"
         elif props["authored_by"] == "user" and time.time() - path.stat().st_mtime < QUIET_SECONDS:
             pending[name] = "쓰는 중"
         else:
-            files[name] = safe_copy(props, body, name)
+            files[f"{topic(path, folder, props.get('tags'))}/{name}"] = safe_copy(props, body, name)
     return files, pending
 
 
 def approve(store: Store, filename: str) -> None:
     if Path(filename).name != filename or not filename.endswith(".md"):
         raise PublishError("공개 폴더 안 원고의 파일명 한 개를 지정하세요")
-    path = publication_folder(store.vault) / filename
-    if path.is_symlink():
-        raise PublishError("심볼릭 링크로 연결된 원고는 승인할 수 없습니다")
+    found = [path for path in articles(publication_folder(store.vault)) if normalize(path.name) == normalize(filename)]
+    if len(found) != 1:
+        raise PublishError(f"공개 폴더에서 원고 한 개를 정하지 못했습니다: {filename} ({len(found)}개)")
+    path = found[0]
     before, raw, props, body = source(path)
     if props.get("authored_by") != "ai" or not any(line.strip() for line in body):
         raise PublishError("승인할 AI 작성 원고가 아닙니다")
-    approval = digest(safe_copy(props, body, unicodedata.normalize("NFC", filename)))
+    approval = digest(safe_copy(props, body, nfc(path.name)))
     if "publish" in props:
         raw = frontmatter.change(raw, "publish", "true")
     if "approved_sha256" in props:
@@ -113,27 +147,66 @@ def approve(store: Store, filename: str) -> None:
     store.replace(path.relative_to(store.vault).as_posix(), before, after, "")
 
 
-def mirror(folder: Path, files: dict[str, bytes], preserve: dict[str, str]) -> bool:
-    if folder.resolve() != folder:
-        raise PublishError("자동 생성 경로에는 심볼릭 링크를 사용할 수 없습니다")
-    current = {}
-    if folder.exists():
-        for path in folder.iterdir():
-            if path.name.startswith("."):  # Finder가 만드는 .DS_Store
-                continue
-            if path.is_symlink() or not path.is_file() or path.suffix != ".md":
-                raise PublishError(f"자동 생성 경로에 수동 파일이 있습니다: {path.name}")
-            current[path.name] = path.read_bytes()
-    wanted = {**{name: data for name, data in current.items() if name in preserve}, **files}
-    if current == wanted:
-        return False
-    folder.mkdir(parents=True, exist_ok=True)
-    for name in current.keys() - wanted.keys():  # macOS는 대소문자만 다른 이름을 같은 파일로 보므로 먼저 지운다
-        (folder / name).unlink()
-    for name, data in files.items():
-        if current.get(name) != data:
-            atomic_write(folder / name, data)
-    return True
+def published(root: Path) -> dict[str, list[str]]:
+    """kg가 올린 글과 지금까지의 경로."""
+    manifest = root / MANIFEST
+    if manifest.is_file():
+        return json.loads(manifest.read_text("utf-8"))
+    first = root / CONTENT / FIRST_FOLDER
+    return {nfc(path.name): [f"{FIRST_FOLDER}/{nfc(path.name)}"] for path in sorted(first.glob("*.md"))}
+
+
+def with_aliases(data: bytes, paths: list[str]) -> bytes:
+    """지난 주소로 들어온 사람을 현재 글로 보내도록 Quartz에 알린다."""
+    if not paths:
+        return data
+    aliases = json.dumps([path[: -len(".md")] for path in paths], ensure_ascii=False)
+    return data.replace(b"---\n", f"---\naliases: {aliases}\n".encode(), 1)
+
+
+def mirror(root: Path, files: dict[str, bytes], preserve: dict[str, str]) -> bool:
+    """kg가 올린 글만 원고와 같게 맞춘다. 직접 만든 글은 옮기거나 지우지 않는다."""
+    content = root / CONTENT
+    before = published(root)
+    after = {name: paths for name, paths in before.items() if name in preserve}
+    wanted: dict[str, bytes] = {}
+    for path, data in files.items():
+        name = PurePosixPath(path).name
+        passed = [old for old in before.get(name, []) if old != path]
+        after[name] = [*passed, path]
+        wanted[path] = with_aliases(data, passed)
+    mine = {paths[-1] for paths in before.values()}
+    obsolete = mine - {paths[-1] for paths in after.values()}
+    for path in (*obsolete, *wanted):
+        if (content / path).resolve() != content / path or content not in (content / path).parents:
+            raise PublishError("자동 생성 경로에는 심볼릭 링크를 사용할 수 없습니다")
+    owned = {normalize(path) for path in mine}
+    for path in wanted:
+        if (content / path).exists() and normalize(path) not in owned:
+            raise PublishError(f"사이트에 직접 만든 글과 경로가 겹칩니다: {path}")
+    changed = False
+    for path in sorted(obsolete):  # macOS는 대소문자만 다른 이름을 같은 파일로 보므로 먼저 지운다
+        (content / path).unlink(missing_ok=True)
+        remove_empty((content / path).parent, content)
+        changed = True
+    record = (json.dumps(after, ensure_ascii=False, indent=1, sort_keys=True) + "\n").encode()
+    manifest = root / MANIFEST  # 글보다 먼저 적어야 중간에 멈춰도 다음에 이어서 쓴다
+    if (after or before) and (not manifest.is_file() or manifest.read_bytes() != record):
+        atomic_write(manifest, record)
+        changed = True
+    for path, data in wanted.items():
+        target = content / path
+        if not target.is_file() or target.read_bytes() != data:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write(target, data)
+            changed = True
+    return changed
+
+
+def remove_empty(folder: Path, stop: Path) -> None:
+    while folder != stop and folder.is_dir() and not any(folder.iterdir()):
+        folder.rmdir()
+        folder = folder.parent
 
 
 def atomic_write(path: Path, data: bytes) -> None:
@@ -167,7 +240,7 @@ def synchronize(store: Store, quartz: Path, push: bool) -> str:
         raise PublishError("Quartz 설정 파일을 찾지 못했습니다")
     folder = publication_folder(store.vault)
     files, pending = collect(folder)
-    changed = mirror(quartz / DESTINATION, files, pending)
+    changed = mirror(quartz, files, pending)
     if not push:
         return f"로컬 사본 {'갱신' if changed else '그대로'} · {report(files, pending)}"
     state = state_path(store, "version")
@@ -178,8 +251,8 @@ def synchronize(store: Store, quartz: Path, push: bool) -> str:
     with tempfile.TemporaryDirectory(prefix="kg-quartz-") as directory:
         checkout = Path(directory).resolve() / "pages"  # macOS의 임시 폴더는 심볼릭 링크 아래에 있다
         git(checkout.parent, "clone", "--quiet", "--depth", "1", "--branch", BRANCH, REMOTE, str(checkout))
-        if mirror(checkout / DESTINATION, files, pending):
-            git(checkout, "add", "-A", "--", DESTINATION.as_posix())
+        if mirror(checkout, files, pending):
+            git(checkout, "add", "-A", "--", CONTENT, MANIFEST)
             if git(checkout, "diff", "--cached", "--name-only"):  # 대소문자만 바뀐 이름은 Git이 변경으로 보지 않는다
                 git(checkout, "commit", "-m", "[docs] 승인된 Obsidian 공개 원고 동기화")
                 if collect(folder) != (files, pending):

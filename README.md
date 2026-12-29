@@ -194,7 +194,7 @@ Codex에는 `--from codex`로 적는다. 정리는 `kg service install`에 `--ch
 
 ## 공개 글을 웹사이트에 올리기
 
-`Notes/Publish/`의 원고만 Quartz 폴더의 `content/obsidian/`과 GitHub Pages 저장소에 반영한다. 새 프로그램을 등록하지 않고, 대화를 정리하는 자동 실행이 1분마다 함께 확인한다. 웹페이지는 GitHub Actions가 만든다.
+`Notes/Publish/`의 원고만 Quartz 폴더의 `content/`와 GitHub Pages 저장소에 반영한다. `Notes/Publish/` 안의 폴더가 그대로 사이트의 폴더가 된다. 새 프로그램을 등록하지 않고, 대화를 정리하는 자동 실행이 1분마다 함께 확인한다. 웹페이지는 GitHub Actions가 만든다.
 
 ```bash
 .venv/bin/kg publish                    # 공개될 글과 기다리는 글을 보고, 이 Mac의 Quartz 사본만 갱신한다
@@ -204,7 +204,11 @@ Codex에는 `--from codex`로 적는다. 정리는 `kg service install`에 `--ch
 
 - 직접 쓴 글(`authored_by: user`)은 `publish: true`이고 5분 동안 고치지 않았으면 다음 확인 때 올라간다. AI가 쓴 글(`authored_by: ai`)은 승인한 문안과 글자까지 같을 때만 올라간다.
 - 기다리는 글은 전에 올린 판을 그대로 둔다. `publish: false`로 바꾸거나 파일을 지우면 사이트에서도 내린다. 저장소의 이전 커밋에는 남는다.
-- 제목, 설명, 태그, 날짜만 옮기고 다른 속성은 뺀다. 본문은 `%%주석%%`까지 그대로 공개 저장소에 올라간다. 하위 폴더와 이미지 파일은 옮기지 않는다.
+- `Notes/Publish/msa/saga/글.md`는 사이트의 `msa/saga/글`이 된다. 폴더와 이름이 같은 글(`msa/msa.md`)은 그 폴더의 첫 화면이 된다.
+- 맨 위에 둔 글은 태그와 이름이 같은 폴더로 보낸다. `Saga` 태그는 `msa/saga`, `Spring Security` 태그는 `spring-security`를 찾는다. 맞는 폴더가 없으면 `etc`에 둔다.
+- 글을 다른 폴더로 옮기면 예전 주소가 새 주소로 이어진다. 글끼리 파일명으로 잇기 때문에 폴더가 달라도 파일명은 겹칠 수 없다.
+- 올린 글과 지나온 경로는 저장소의 `.kg-publish.json`에 적는다. 여기에 없는 글은 직접 만든 글로 보고 고치거나 지우지 않는다.
+- 제목, 설명, 태그, 날짜만 옮기고 다른 속성은 뺀다. 본문은 `%%주석%%`까지 그대로 공개 저장소에 올라간다. 이미지 파일은 옮기지 않는다.
 - `ai: "off"`인 노트, 대화에서 온 노트, 로컬 경로나 비밀값 모양이 있는 원고가 있으면 아무것도 올리지 않고 이유를 알린다. 이름과 회사 내용은 걸러지지 않는다.
 - 자동 반영은 처음에 꺼져 있다. 실패한 이유는 `kg publish`와 `~/Library/Logs/knowledge-graph/chat.log`에 나온다.
 
