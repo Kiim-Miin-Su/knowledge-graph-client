@@ -200,8 +200,10 @@ def test_writes_one_valid_note_and_separates_voices(vault, put, store, say, quie
     source = "\n".join(chat_note.section(doc, "원문"))
     assert "> 주문이 실패하면 재고는 어떻게 되돌려?" in source and "> 그럼 결제 취소를 먼저" in source
     assert "반대 동작으로" not in source
+    assert source.strip().startswith("> [!info] Claude Code 대화 · ")
     assert "".join(chat_note.section(doc, "내 기록")).strip() == ""
     suggestion = "\n".join(chat_note.section(doc, "AI 제안"))
+    assert "- [ ] 재시도 횟수 정하기" in suggestion
     assert "반대 동작으로" in suggestion and "[[n-a1|재고 되돌리기]]" in suggestion and "없는 노트" not in suggestion
     vault_now = Vault(vault)
     vault_now.check()
@@ -230,7 +232,7 @@ def test_leaves_notes_the_user_changed(vault, store, say, quiet, ask, change):
     chat_writer.write(store, 60, ask)
     path = notes(vault)[0]
     if change == "edit":
-        path.write_text(path.read_text().replace("- 재시도 횟수 정하기", "- 끝냄"))
+        path.write_text(path.read_text().replace("- [ ] 재시도 횟수 정하기", "- [x] 재시도 횟수 정하기"))
     else:
         path.unlink()
     before = [note.read_bytes() for note in notes(vault)]
@@ -238,6 +240,19 @@ def test_leaves_notes_the_user_changed(vault, store, say, quiet, ask, change):
     quiet()
     assert [o.action for o in chat_writer.write(store, 60, ask)] == ["그대로"]
     assert [note.read_bytes() for note in notes(vault)] == before and len(ask.calls) == 1
+
+
+@pytest.mark.parametrize(
+    "text, line",
+    [
+        ("보상 트랜잭션: 끝난 단계를 되돌린다", "- **보상 트랜잭션**: 끝난 단계를 되돌린다"),
+        ("`isNew()`: 새 엔터티인지 본다", "- `isNew()`: 새 엔터티인지 본다"),
+        ("주소는 http://127.0.0.1 이다", "- 주소는 http://127.0.0.1 이다"),
+        ("핵심어 없이 쓴 문장", "- 핵심어 없이 쓴 문장"),
+    ],
+)
+def test_explained_items_start_with_a_bold_keyword(text, line):
+    assert chat_note.point(text) == line
 
 
 def test_skips_short_and_useless_chats(vault, store, say, quiet, ask):

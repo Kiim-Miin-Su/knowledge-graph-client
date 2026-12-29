@@ -317,6 +317,14 @@ def test_unanswered_template_headings_are_left_out():
     assert "### 다음에 볼 것은" not in render(replace(item, text=item.text + "\n\nhttps://example.com/a"))
 
 
+def test_unanswered_checkboxes_of_the_template_are_left_out():
+    text = "### 오늘의 질문\n\nREADY에서 가능한가?\n\n### 직접 해 본 것과 결과\n\n<p />\n\n### 다음에 확인할 문제\n\n- [ ]"
+    assert render(replace(MEMO, text=text, source_url="")) == ["### 오늘의 질문", "", "READY에서 가능한가?"]
+    assert render(replace(MEMO, text=text + " 취소 API 보기", source_url=""))[-3:] == ["### 다음에 확인할 문제", "", "- [ ] 취소 API 보기"]
+    mine = "### 내가 만든 목록\n\n- [ ]"
+    assert render(replace(MEMO, text=mine, source_url="")) == mine.split("\n")
+
+
 def test_my_own_empty_headings_and_code_are_kept():
     text = "## 재고 복원\n\n## 왜 남기나\n\n### 세부\n답\n\n```\n## 왜 그랬나\n```\n\n## 왜 그랬나\n"
     kept = "\n".join(render(replace(MEMO, text=text, source_url="")))

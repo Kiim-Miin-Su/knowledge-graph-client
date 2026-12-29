@@ -45,7 +45,7 @@ INSTRUCTIONS = """사용자가 AI와 나눈 대화를 나중에 다시 볼 학�
 - questions: 핵심 질문이 담긴 '나'의 글 번호. 5개 이하.
 - judgments: '나'가 스스로 설명하거나 이유를 들어 고른 글의 번호. AI의 제안에 "좋아"라고만 답한 글은 넣지 않는다. 없으면 빈 목록.
 - unanswered: 답을 얻지 못한 질문의 '나' 글 번호.
-- explained: 'AI'가 설명한 내용 중 다시 볼 만한 것. 한 항목에 한 문장, 7개 이하. 대화에 없는 내용을 보태지 않는다. 실행해 보지 않은 것을 확인했다고 쓰지 않는다. 사용자가 이해했다고 쓰지 않는다.
+- explained: 'AI'가 설명한 내용 중 다시 볼 만한 것. 한 항목에 한 문장, 7개 이하. '핵심어: 설명'으로 쓰고 코드의 이름은 `백틱`으로 감싼다. 대화에 없는 내용을 보태지 않는다. 실행해 보지 않은 것을 확인했다고 쓰지 않는다. 사용자가 이해했다고 쓰지 않는다.
 - next: 대화에서 끝내지 못한 일. 없으면 빈 목록.
 - additions: 아래 '기존 노트' 중 이 대화로 보탤 내용이 있는 노트의 번호와 한 문장. 확실하지 않으면 빈 목록.
 개인 정보, 비밀값, 사람 이름은 쓰지 않는다."""
@@ -111,7 +111,8 @@ def sections(tool: str, lines: list[Line], summary: dict, notes: list[tuple[str,
     count = sum(line.who == "me" for line in lines)
     source = [
         "",
-        f"{TOOLS[tool]} 대화 · {first:%Y-%m-%d %H:%M}~{until}" + (f" · 작업 폴더 {_safe(where)}" if where else "") + f" · 내 글 {count}개",
+        f"> [!info] {TOOLS[tool]} 대화 · {first:%Y-%m-%d %H:%M}~{until}",
+        "> " + (f"작업 폴더 {_safe(where)} · " if where else "") + f"내 글 {count}개",
         "",
     ]
     asked = quoted(summary["questions"]) or quoted([n for n, line in turns.items() if line.who == "me"][:1])
@@ -125,9 +126,9 @@ def sections(tool: str, lines: list[Line], summary: dict, notes: list[tuple[str,
         if 1 <= item["note"] <= len(notes)
     ]
     for heading, rows in (
-        ("AI가 설명한 것 (내가 확인하기 전)", [f"- {one_line(text)}" for text in summary["explained"][:_ITEMS]]),
+        ("AI가 설명한 것 (내가 확인하기 전)", [point(text) for text in summary["explained"][:_ITEMS]]),
         ("답을 얻지 못한 질문", quoted(summary["unanswered"])),
-        ("다음에 할 것", [f"- {one_line(text)}" for text in summary["next"][:_ITEMS]]),
+        ("다음에 할 것", [f"- [ ] {one_line(text)}" for text in summary["next"][:_ITEMS]]),
         ("기존 노트에 보탤 것", [f"- {text}" for text in linked[:_ITEMS]]),
     ):
         if rows:
@@ -179,6 +180,11 @@ def _safe(text: str) -> str:
 
 def one_line(text: str) -> str:
     return _safe(" ".join(text.split()))
+
+
+def point(text: str) -> str:
+    """'핵심어: 설명'의 핵심어를 굵게 한 목록 한 줄. 이미 강조하거나 코드로 적은 핵심어는 그대로 둔다."""
+    return "- " + re.sub(r"^([^:*`]{1,40}): (?=\S)", r"**\1**: ", one_line(text))
 
 
 def _link_text(title: str) -> str:

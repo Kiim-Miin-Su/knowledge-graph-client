@@ -12,12 +12,17 @@ from kgclient.store import digest
 
 # Notion 수집함 템플릿의 소제목. 템플릿을 고치면 여기도 고친다. 이름이 다르면 빼지 않을 뿐 내용은 잃지 않는다.
 TEMPLATE_HEADINGS = frozenset({
-    "무엇인가", "왜 남기나", "직접 확인한 것은", "다음에 볼 것은",
+    # 지금 템플릿. Vault의 templates/에 있는 이름과 같다.
+    "핵심 질문이나 떠오른 생각", "나중에 확인할 것",
+    "오늘의 질문", "내가 이해한 내용", "직접 해 본 것과 결과", "아직 설명하기 어려운 부분", "다음에 확인할 문제",
+    "해결할 문제와 적용 범위", "비교한 대안과 AI 제안", "내가 선택한 방법과 이유", "감수한 트레이드오프", "다시 판단할 조건",
     "무엇이 궁금한가", "지금 짐작하는 답은", "알아낸 답은", "아직 남은 것은",
-    "내 말로 설명하면", "왜 나왔나", "직접 해 본 것은", "아직 모르겠는 것은",
     "무슨 일이 있었나", "왜 그랬나", "어떻게 풀었고 무엇으로 확인했나", "다시 안 생기게 하려면",
-    "무엇을 정해야 했나", "무엇을 골랐고 왜 그랬나", "대신 할 수 있었던 것은", "감수한 점은", "언제 다시 볼까",
     "무엇을 기억하고 싶나", "나는 어떻게 생각하나", "어디에 써 볼까",
+    # 2026-12-29 전의 템플릿. 그때 만든 페이지를 고치면 다시 온다.
+    "무엇인가", "왜 남기나", "직접 확인한 것은", "다음에 볼 것은",
+    "내 말로 설명하면", "왜 나왔나", "직접 해 본 것은", "아직 모르겠는 것은",
+    "무엇을 정해야 했나", "무엇을 골랐고 왜 그랬나", "대신 할 수 있었던 것은", "감수한 점은", "언제 다시 볼까",
 })  # fmt: skip
 # Notion의 기록 유형과 노트의 kind. 고르지 않았거나 모르는 유형은 capture로 둔다.
 KIND_OF = {
@@ -28,6 +33,7 @@ KIND_OF = {
     "참고 자료": "reference",
 }
 _URL_ONLY = re.compile(r"^https?://\S+$")
+_EMPTY = re.compile(r"^\s*(?:[-*+]\s*\[ ?\])?\s*$")  # 빈 줄이나 글이 없는 체크박스
 
 
 class SourceError(ValueError):
@@ -42,16 +48,18 @@ def _lines(item: Incoming) -> list[str]:
 
 
 def _drop_empty_headings(lines: list[str]) -> list[str]:
-    """답을 적지 않은 템플릿 소제목만 뺀다. 직접 쓴 소제목은 비어 있어도 남긴다."""
+    """답을 적지 않은 템플릿 소제목과 그 아래의 빈 줄, 빈 체크박스를 뺀다. 직접 쓴 소제목은 비어 있어도 남긴다."""
     found = markdown.headings(lines)
     result = list(lines)
     for here, following in reversed(list(zip(found, [*found[1:], None]))):
         if here.text not in TEMPLATE_HEADINGS or (following and following.level > here.level):
             continue
-        answer = [line.strip() for line in lines[here.line + 1 : following.line if following else None] if line.strip()]
+        part = range(here.line + 1, following.line if following else len(lines))
+        answer = [lines[i].strip() for i in part if not _EMPTY.match(lines[i])]
         # 서버가 출처 링크를 본문 끝에 붙이므로 마지막 칸은 비어 있어도 주소가 따라온다.
         if not answer or (following is None and len(answer) == 1 and _URL_ONLY.match(answer[0])):
-            del result[here.line]
+            for i in reversed([here.line, *(i for i in part if _EMPTY.match(lines[i]))]):
+                del result[i]
     return result
 
 

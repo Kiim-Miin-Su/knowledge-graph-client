@@ -129,6 +129,16 @@ def test_evidence_counts_only_for_the_subject_of_the_note(concepts, note, store)
     assert (explained, practiced) == (["Outbox"], [])
 
 
+def test_lines_that_came_with_the_template_are_not_my_answer(store, note, put, concepts):
+    box = "### 내가 이해한 내용\n\n> [!abstract] 내 말로\n> \n\n"
+    table = "### 직접 해 본 것과 결과\n\n| 조건 | 값 |\n| --- | --- |\n|  |  |\n"
+    put("templates/study.md", note_text("", title="{{title}}", mine=box + table))
+    note("a1", ago(1), title="Outbox", mine=box + table)
+    note("a2", ago(2), title="Outbox", mine=box.replace("> \n", "> DB에 먼저 적는다\n") + table)
+    note("a3", ago(3), title="Outbox", mine=box + table + "| 재시도 | 3 |\n")
+    assert sorted((explained, practiced) for _, explained, practiced in rows(store)) == [([], []), ([], ["Outbox"]), (["Outbox"], [])]
+
+
 def test_only_phone_memos_prove_something_in_the_source(concepts, note, store):
     copied = "### 직접 해 본 것은\n\n두 번 보내도 한 번만 처리됐다"
     note("a1", ago(2), title="멱등성", source=copied)

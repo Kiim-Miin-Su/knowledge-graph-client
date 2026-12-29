@@ -212,16 +212,25 @@ class Vault:
         return [item[1] for item in map(_ITEM.match, markdown.mask_code(doc.body)) if item]
 
     @cached_property
-    def _template_headings(self) -> dict[tuple, set[str]]:
-        """type/kind마다 템플릿의 '내 기록'에 있는 소제목. 템플릿 파일이 목록의 원본이다."""
-        found: dict[tuple, set[str]] = defaultdict(set)
+    def _templates(self) -> dict[tuple, list[Document]]:
+        """type/kind마다 쓰는 템플릿."""
+        found: dict[tuple, list[Document]] = defaultdict(list)
         for relative in self._files:
             if relative.startswith(f"{TEMPLATES}/") and relative.endswith(".md") and relative != DOMAINS:
                 doc = read((self.root / relative).read_bytes())
-                kind = (doc.props.get("type"), doc.props.get("kind"))
+                kind = _kind(doc)
                 if all(isinstance(part, str) for part in kind):
-                    found[kind] |= {h.text for h in own_headings(doc)}
+                    found[kind].append(doc)
         return dict(found)
+
+    @cached_property
+    def _template_headings(self) -> dict[tuple, set[str]]:
+        """type/kind마다 템플릿의 '내 기록'에 있는 소제목. 템플릿 파일이 목록의 원본이다."""
+        return {kind: {h.text for doc in docs for h in own_headings(doc)} for kind, docs in self._templates.items()}
+
+    def template_lines(self, doc: Document) -> set[str]:
+        """이 노트의 템플릿에 처음부터 있던 줄. 노트에 남아 있어도 내가 적은 글이 아니다."""
+        return {line.strip() for template in self._templates.get(_kind(doc), ()) for line in template.body}
 
     def related(self, note: Note, section: str = "참조") -> list[tuple[str, Note | None]]:
         """한 구역에 적은 (관계, 대상). 대상을 하나로 정할 수 없으면 None이다."""
@@ -303,7 +312,7 @@ class Vault:
 
     def _check_vocabulary(self, note: Note) -> None:
         """소제목과 대분류가 사용자가 정한 목록에 있는지 본다. 글을 쓰는 일은 막지 않으므로 주의로만 알린다."""
-        allowed = self._template_headings.get((note.doc.props.get("type"), note.doc.props.get("kind")))
+        allowed = self._template_headings.get(_kind(note.doc))
         for heading in own_headings(note.doc) if allowed else ():
             if heading.text not in allowed:
                 message = f"템플릿에 없는 소제목입니다: {heading.text}"
@@ -367,6 +376,10 @@ class Vault:
             return
         if name == "PART_OF" and note.id and target.id:
             parents[note.id].add(target.id)
+
+
+def _kind(doc: Document) -> tuple:
+    return doc.props.get("type"), doc.props.get("kind")
 
 
 def own_headings(doc: Document) -> list[markdown.Heading]:

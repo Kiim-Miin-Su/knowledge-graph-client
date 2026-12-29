@@ -104,7 +104,7 @@ def _records(vault: Vault, topics: dict[str, Concept]) -> list[Record]:
         doc = note.doc
         if validate(doc) or _excluded(doc) or coach.is_coaching(note) or len(vault.by_id[note.id]) > 1:
             continue
-        explained, practiced = _answered(note, _EXPLAINED), _answered(note, _PRACTICED)
+        explained, practiced = _answered(vault, note, _EXPLAINED), _answered(vault, note, _PRACTICED)
         if note.is_concept:
             if note.id in topics and explained:
                 found.append(Record(_day(note), (note.id,), (note.id,), visible=is_external(doc)))
@@ -140,17 +140,18 @@ def _origin(doc: Document, kind: str) -> str:
     return parts[1] if len(parts) > 1 and parts[0] == kind else ""
 
 
-def _answered(note: Note, names: set[str]) -> bool:
+def _answered(vault: Vault, note: Note, names: set[str]) -> bool:
     """내가 답을 적은 소제목이 있는지. 폰 메모의 답은 `원문`에 있고, 다른 노트의 `원문`은 옮겨 온 글일 수 있어 보지 않는다."""
     doc = note.doc
     mine = ("내 기록", "원문") if _origin(doc, "notion") else ("내 기록",)
     headings = {heading.line: heading for heading in doc.headings}
+    given = vault.template_lines(doc)
     level = 0  # 지금 줄이 들어 있는, 찾는 소제목의 단계
     for i, line in enumerate(doc.body):
         heading = headings.get(i)
         if heading and not 0 < level < heading.level:
             level = heading.level if heading.text in names and doc.section_at(i) in mine else 0
-        elif not heading and level and line.strip(" \t-*+"):
+        elif not heading and level and line.strip(" \t-*+>") and line.strip() not in given:
             return True
     return False
 
