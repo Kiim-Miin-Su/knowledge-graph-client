@@ -13,7 +13,7 @@ from contextlib import closing, nullcontext
 from datetime import date
 from pathlib import Path
 
-from kgclient import chat, chat_files, chat_writer, coach, concept, learning, propose, review, service
+from kgclient import chat, chat_files, chat_writer, coach, concept, learning, propose, publish, review, service
 from kgclient.coach import CoachError
 from kgclient.concept import ConceptError, Registry
 from kgclient.index import Index
@@ -65,6 +65,13 @@ def main(argv: list[str] | None = None) -> int:
             return pull_changes(store, args.server, args.watch)
         if args.command == "chat":
             return chats(store, args)
+        if args.command == "publish":
+            try:
+                print(publish.run(store, push=args.push, approval=args.approve, auto=args.auto))
+            except publish.ERRORS as error:
+                print(f"공개 반영 보류: {error}", file=sys.stderr)
+                return 2
+            return 0
         if args.command == "learning":
             return learn(store, args)
         if args.command == "service":
@@ -132,6 +139,12 @@ def _parser() -> argparse.ArgumentParser:
     action.add_argument("--idle", type=int, default=10, metavar="분", help="이만큼 멈춘 대화만 정리한다 (기본값: 10)")
     action.add_argument("--watch", type=int, metavar="초", help="멈출 때까지 이 간격으로 되풀이한다")
     actions.add_parser("status", help="기다리는 대화와 정리한 결과를 보여준다")
+    command = commands.add_parser("publish", help="공개용 Obsidian 원고를 Quartz에 반영한다")
+    options = command.add_mutually_exclusive_group()
+    options.add_argument("--enable-auto", dest="auto", action="store_const", const=True, help="대화 기록 작업에서 자동 반영 켜기")
+    options.add_argument("--disable-auto", dest="auto", action="store_const", const=False, help="대화 기록 작업에서 자동 반영 끄기")
+    options.add_argument("--push", action="store_true", help="공개 원고의 변경을 GitHub에 올리기")
+    options.add_argument("--approve", metavar="파일명", help="사용자가 승인한 AI 원고를 공개 대상으로 표시")
     command = commands.add_parser("learning", help="학습 현황을 서버로 보내 화면에서 보고, 코칭의 진행을 남긴다")
     actions = command.add_subparsers(dest="action", required=True)
     action = actions.add_parser("send", help="노트를 세어 결과를 보낸다. 노트의 글은 보내지 않는다")
@@ -378,7 +391,19 @@ def chats(store: Store, args: argparse.Namespace) -> int:
         for name, reason in unread.items():
             print(f"대화 파일을 읽지 못함 {name}: {reason}")
         return 1 if failed or unread else 0
+    last_publish_error = None
     while True:
+        if args.watch is not None:
+            try:
+                if publish.enabled(store):
+                    result = publish.run(store, push=True)
+                    if result != "공개 변경 없음":
+                        print(result, flush=True)
+                last_publish_error = None
+            except publish.ERRORS as error:
+                if last_publish_error != str(error):
+                    print(f"공개 반영 보류: {error}", file=sys.stderr, flush=True)
+                last_publish_error = str(error)
         with exclusive(store, "chat.lock"):
             for line in chat_files.catch_up(store, args.idle):
                 print(line, flush=True)

@@ -188,6 +188,22 @@ Codex에는 `--from codex`로 적는다. 정리는 `kg service install`에 `--ch
 {"folder": "Notes/Chats", "ai": "off", "exclude": [], "related": true, "review": true, "coach": true}
 ```
 
+## 공개 글을 웹사이트에 올리기
+
+`Notes/Publish/`의 원고만 Quartz 폴더의 `content/obsidian/`과 GitHub Pages 저장소에 반영한다. 새 프로그램을 등록하지 않고, 대화를 정리하는 자동 실행이 1분마다 함께 확인한다. 웹페이지는 GitHub Actions가 만든다.
+
+```bash
+.venv/bin/kg publish                    # 공개될 글과 기다리는 글을 보고, 이 Mac의 Quartz 사본만 갱신한다
+.venv/bin/kg publish --approve 글.md    # 사용자가 허락한 AI 원고를 공개 대상으로 표시한다
+.venv/bin/kg publish --enable-auto      # 자동 반영을 켠다. 끌 때는 --disable-auto
+```
+
+- 직접 쓴 글(`authored_by: user`)은 `publish: true`이고 5분 동안 고치지 않았으면 다음 확인 때 올라간다. AI가 쓴 글(`authored_by: ai`)은 승인한 문안과 글자까지 같을 때만 올라간다.
+- 기다리는 글은 전에 올린 판을 그대로 둔다. `publish: false`로 바꾸거나 파일을 지우면 사이트에서도 내린다. 저장소의 이전 커밋에는 남는다.
+- 제목, 설명, 태그, 날짜만 옮기고 다른 속성은 뺀다. 본문은 `%%주석%%`까지 그대로 공개 저장소에 올라간다. 하위 폴더와 이미지 파일은 옮기지 않는다.
+- `ai: "off"`인 노트, 대화에서 온 노트, 로컬 경로나 비밀값 모양이 있는 원고가 있으면 아무것도 올리지 않고 이유를 알린다. 이름과 회사 내용은 걸러지지 않는다.
+- 자동 반영은 처음에 꺼져 있다. 실패한 이유는 `kg publish`와 `~/Library/Logs/knowledge-graph/chat.log`에 나온다.
+
 ## 학습 현황과 코칭
 
 `kg learning send`는 노트를 세어 [knowledge-graph-sync](https://github.com/Kiim-Miin-Su/knowledge-graph-sync) 서버로 보내고, 화면은 서버가 보여 준다. `kg service install`에 `--learning`을 붙이면 10분마다 확인해 달라졌을 때만 보내고, 달라진 것이 없어도 하루에 한 번은 보낸다. 서버가 꺼져 있으면 다음 차례에 그때의 결과를 새로 세어 보낸다.

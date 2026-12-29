@@ -84,6 +84,8 @@ def new_note(note_id: str, tool: str, session: str, lines: list[Line], summary: 
         f'source_id: "chat:{tool}:{session}"',
         'agent_review: "pending"',
         f'ai: "{settings.ai}"',
+        'authored_by: ai',
+        'publish: false',
         "publication_candidate: false",
         "---",
         f"# {title}", "",

@@ -14,6 +14,7 @@ from kgclient.rules import ERROR, WARNING, Document, Problem, read, validate
 
 ROOT = "Notes"
 INBOX = "Inbox"
+PUBLISH = "Publish"
 TEMPLATES = "templates"
 DOMAINS = f"{TEMPLATES}/domains.md"  # 대분류로 쓸 값을 한 줄에 하나씩 적은 목록
 GOALS = f"{TEMPLATES}/goals.md"  # 목표로 정한 개념의 이름을 한 줄에 하나씩 적은 목록
@@ -119,7 +120,11 @@ def walk(root: Path) -> list[str]:
 
 
 def is_note(relative: str) -> bool:
-    return relative.startswith(f"{ROOT}/") and relative.endswith(".md")
+    return (
+        relative.startswith(f"{ROOT}/")
+        and not relative.startswith((f"{ROOT}/{PUBLISH}/", f"{ROOT}/Templates/"))
+        and relative.endswith(".md")
+    )
 
 
 class Names:
